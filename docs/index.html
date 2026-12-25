@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PULSE · 身体状态与运动表现实时看板</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%2310b981'/%3E%3Cpath d='M7 21h6l3.5-8 6 15 4-9 2.5 2H33' fill='none' stroke='white' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Sticky Top Navigation Bar -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 36 36" fill="none">
+            <path d="M6 19.5h5.2l3.1-7.2 5.2 13.4 3.8-8.6 2.3 2.4H30" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1 id="brandTitle">PULSE · 方科</h1>
+            <span id="dataModeBadge" class="mode-pill hidden" title="点击配置 Garmin / Strava / iCloud 真实数据源">示例基线 · 点击接入数据源</span>
+          </div>
+          <p id="brandSubtitle" class="brand-subtitle">最新健康日 -- · 数据截点 -- · 共 -- 条活动</p>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" role="tablist" aria-label="主视图切换">
+        <button class="nav-tab active" data-tab="overview" role="tab" aria-selected="true">总览</button>
+        <button class="nav-tab" data-tab="athletic" role="tab" aria-selected="false">运动能力</button>
+        <button class="nav-tab" data-tab="vitals" role="tab" aria-selected="false">体征与恢复</button>
+        <button class="nav-tab" data-tab="activities" role="tab" aria-selected="false">运动记录</button>
+        <button class="nav-tab" data-tab="profile" role="tab" aria-selected="false">档案与追踪</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button id="syncStatusPill" class="sync-status-pill" title="点击查看数据源状态与接入配置">
+          <span class="pulse-dot"></span>
+          <span id="syncStatusText">已同步 --:--</span>
+        </button>
+        <button id="themeToggleBtn" class="icon-btn" title="切换浅色 / 深色外观" aria-label="切换主题">
+          <svg id="themeIconSun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+            <circle cx="12" cy="12" r="4.2"></circle>
+            <path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"></path>
+          </svg>
+        </button>
+        <button id="syncNowBtn" class="sync-btn" title="立即同步 Garmin、Strava 与 iCloud 数据">
+          <svg class="sync-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+            <polyline points="21 3 21 9 15 9"></polyline>
+          </svg>
+          <span>同步</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content Container -->
+  <main class="container">
+    <!-- ==================== TAB 1: 总览 (OVERVIEW) ==================== -->
+    <section id="tab-overview" class="tab-panel active">
+      <!-- Row 0 (Top Compact Row): Today Workout Box + Weekly 7-Day Strip -->
+      <div class="schedule-hero-row">
+        <!-- Compact Today Workout Text Box -->
+        <article class="card today-compact-card">
+          <div class="card-head-between mb-8">
+            <div class="section-label">
+              <span class="dot dot-blue"></span>
+              <span id="todayCardHeading">今日课表</span>
+            </div>
+            <span class="pill pill-blue-soft" id="calNextUpPill">--</span>
+          </div>
+          <div id="todayWorkoutDetail" class="today-compact-body"></div>
+        </article>
+
+        <!-- Weekly 7-Day Schedule Strip -->
+        <article class="card weekly-compact-card">
+          <div class="card-head-between mb-8">
+            <div class="section-label">
+              <span class="dot dot-sky"></span>
+              <span>本周课表 (周一 ~ 周日)</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px">
+              <span class="muted-meta" id="weekRangeMeta">点击课表切换左侧文字</span>
+              <button id="btnAddPlanToggle" class="ghost-pill-btn" style="padding:3px 10px;font-size:11.5px">+ 添加课表</button>
+            </div>
+          </div>
+          <div id="addPlanInlineForm" class="hidden" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;padding:8px 10px;border-radius:10px;background:var(--bg-subcard);border:1px solid var(--border-subtle)">
+            <input type="date" id="newPlanDate" style="padding:5px 8px;border-radius:7px;border:1px solid var(--border-card);background:var(--bg-card);color:var(--text-main);font-size:12px" />
+            <select id="newPlanCat" style="padding:5px 8px;border-radius:7px;border:1px solid var(--border-card);background:var(--bg-card);color:var(--text-main);font-size:12px">
+              <option value="running">跑步</option>
+              <option value="cycling">骑行</option>
+              <option value="swimming">游泳</option>
+              <option value="strength">力量训练</option>
+            </select>
+            <input type="text" id="newPlanTitle" placeholder="课表标题（如 轻松跑）" style="flex:1;min-width:130px;padding:5px 8px;border-radius:7px;border:1px solid var(--border-card);background:var(--bg-card);color:var(--text-main);font-size:12px" />
+            <input type="number" id="newPlanMin" placeholder="时长(分)" style="width:78px;padding:5px 8px;border-radius:7px;border:1px solid var(--border-card);background:var(--bg-card);color:var(--text-main);font-size:12px" />
+            <input type="text" id="newPlanDesc" placeholder="教练文字内容 / 体感备注" style="flex:1.5;min-width:170px;padding:5px 8px;border-radius:7px;border:1px solid var(--border-card);background:var(--bg-card);color:var(--text-main);font-size:12px" />
+            <button id="btnSaveNewPlan" class="primary-btn" style="padding:5px 12px;font-size:12px">保存</button>
+          </div>
+          <div id="weeklyCalendarGrid" class="week-cal-grid"></div>
+        </article>
+      </div>
+
+      <!-- Row 0.5 (Adjacent to Schedule): 50% Body Status & Intensity Advice + 50% Sleep Analysis -->
+      <div class="grid-2 analysis-pair-row">
+        <!-- Left 50%: Body Status Analysis & Today Training Intensity Advice -->
+        <article class="card roomy-analysis-card">
+          <div class="card-head-between mb-12">
+            <div class="section-label">
+              <span class="dot dot-green"></span>
+              <span>今日身体状态分析与训练强度建议</span>
+            </div>
+            <span id="briefIntensityPill" class="pill pill-amber-soft">评估中...</span>
+          </div>
+          <div id="dailyBriefBody" class="roomy-analysis-body"></div>
+        </article>
+
+        <!-- Right 50%: Last Night Sleep Analysis (Right Next to Status Analysis) -->
+        <article class="card roomy-analysis-card">
+          <div class="card-head-between mb-12">
+            <div class="section-label">
+              <span class="dot dot-indigo"></span>
+              <span>昨晚睡眠恢复分析</span>
+            </div>
+            <span id="sleepAnalysisPill" class="pill pill-green-soft">睡眠评估</span>
+          </div>
+          <div id="sleepAnalysisBody" class="roomy-analysis-body"></div>
+        </article>
+      </div>
+
+      <!-- Row 1: 4 Primary Status Cards -->
+      <div class="grid-4">
+        <!-- Card 1: Recovery -->
+        <article class="card ring-card accent-top-green">
+          <div class="ring-card-title">
+            <span class="dot dot-green"></span>
+            <span>Recovery 恢复度</span>
+          </div>
+          <div class="ring-wrap" id="ringRecovery"></div>
+          <div class="ring-card-footer">
+            <div class="ring-primary-meta" id="recPrimaryMeta">夜心率 -- bpm · HRV -- ms</div>
+            <div class="ring-secondary-meta" id="recSecondaryMeta">较 14 天基线 -- bpm</div>
+          </div>
+        </article>
+
+        <!-- Card 2: Sleep -->
+        <article class="card ring-card accent-top-indigo">
+          <div class="ring-card-title">
+            <span class="dot dot-indigo"></span>
+            <span>Sleep 睡眠评分</span>
+          </div>
+          <div class="ring-wrap" id="ringSleep"></div>
+          <div class="ring-card-footer">
+            <div class="ring-primary-meta" id="sleepPrimaryMeta">--:-- - --:--</div>
+            <div class="ring-secondary-meta" id="sleepSecondaryMeta">效率 --% · 深睡 --m · REM --m</div>
+          </div>
+        </article>
+
+        <!-- Card 3: Yesterday Strain -->
+        <article class="card ring-card accent-top-orange">
+          <div class="ring-card-title">
+            <span class="dot dot-orange"></span>
+            <span>Yesterday Strain 昨日负荷</span>
+          </div>
+          <div class="ring-wrap" id="ringStrain"></div>
+          <div class="ring-card-footer">
+            <div class="ring-primary-meta" id="strainPrimaryMeta">-- 步 · -- kcal</div>
+            <div class="ring-secondary-meta" id="strainSecondaryMeta">昨日锻炼 -- min · 今日已累计 --%</div>
+          </div>
+        </article>
+
+        <!-- Card 4: Energy Bank -->
+        <article class="card energy-card">
+          <div class="card-head-between">
+            <div class="section-label">
+              <span class="dot dot-sky"></span>
+              <span>Energy Bank 精力储备</span>
+            </div>
+            <span class="pill pill-live">Live</span>
+          </div>
+
+          <div class="energy-hero-row">
+            <div class="energy-big-val"><span id="energyPct">--</span><small>%</small></div>
+            <div class="energy-side-stats">
+              <div>RHR <strong id="energyRhr">--</strong> bpm</div>
+              <div>VO₂max <strong class="text-blue" id="energyVo2">--</strong></div>
+            </div>
+          </div>
+
+          <div class="energy-bar-track">
+            <div id="energyBarFill" class="energy-bar-fill" style="width: 0%"></div>
+          </div>
+
+          <div class="suggest-box">
+            <div class="suggest-head">
+              <span>今日建议负荷区间</span>
+              <strong id="suggestRangeText">35% - 55%</strong>
+            </div>
+            <div class="suggest-track">
+              <div id="suggestZoneFill" class="suggest-zone-fill"></div>
+              <div id="suggestTodayTick" class="suggest-today-tick" title="今日已累计负荷"></div>
+            </div>
+            <div id="suggestAdviceText" class="suggest-caption">稳区 · 轻松跑 / 核心力量优先</div>
+          </div>
+        </article>
+      </div>
+
+      <!-- Row 1.6: Recent Technical Focus Cues (近期技术重点 · 游泳首发) -->
+      <article class="card tech-focus-card">
+        <div class="card-head-between mb-10">
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+            <div class="section-label">
+              <span class="dot dot-sky"></span>
+              <span>近期技术重点</span>
+            </div>
+            <div id="techFocusTabs" class="filter-pills"></div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <button id="btnToggleTechExtra" class="ghost-pill-btn" style="padding:4px 11px;font-size:11.5px">展开补充建议与原始口述</button>
+            <button id="btnToggleTechAdd" class="ghost-pill-btn" style="padding:4px 11px;font-size:11.5px">+ 新增专项重点</button>
+          </div>
+        </div>
+
+        <div id="techFocusContent"></div>
+
+        <!-- Inline Quick Creator for Future Sport Technical Cues -->
+        <div id="techAddDrawer" class="injury-drawer hidden">
+          <div class="injury-form-box">
+            <h4>新增 / 更新专项技术重点（跑步 · 骑行 · 游泳 · 力量）</h4>
+            <div class="copy-row mb-6" style="flex-wrap:wrap">
+              <select id="tfSportKey" style="width:130px;padding:6px 9px;border-radius:8px;border:1px solid var(--border-card);background:var(--bg-card);color:var(--text-main);font-size:12px">
+                <option value="swimming">🏊 游泳</option>
+                <option value="running">🏃 跑步</option>
+                <option value="cycling">🚴 骑行</option>
+                <option value="strength">🏋️ 力量</option>
+              </select>
+              <input type="text" id="tfTitle" placeholder="技术主题标题（如：跑步高步频与落地护膝要点）" style="flex:1;min-width:200px" />
+            </div>
+            <input type="text" id="tfMantra" placeholder="一行速记口诀（下水/起跑前默念的一句话）" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--border-card);background:var(--bg-card);color:var(--text-main);font-size:12px;margin-bottom:6px" />
+            <textarea id="tfPoints" rows="3" placeholder="分条技术要点（每行一条，格式如：1. 步频控制：保持 178+ 步频，小步快频减轻膝盖制动冲击）" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--border-card);background:var(--bg-card);color:var(--text-main);font-size:12px;font-family:inherit"></textarea>
+            <div style="display:flex;justify-content:flex-end;margin-top:8px">
+              <button id="btnSaveTechFocus" class="primary-btn">保存技术卡片</button>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- Row 2: Training Readiness & Running Fitness -->
+      <div class="grid-2">
+        <!-- Left: Training Readiness (Garmin) -->
+        <article class="card">
+          <div class="wide-hero-top">
+            <div class="mini-ring-wrap" id="ringReadiness"></div>
+            <div class="wide-hero-info">
+              <div class="wide-title-line">
+                <div class="wide-title-group">
+                  <h2>训练准备指数</h2>
+                  <span class="source-caption" id="readinessSourceTag">Garmin</span>
+                </div>
+                <span id="readinessBadge" class="pill pill-blue-soft">良好 · 可训练</span>
+              </div>
+              <div class="wide-meta-line">
+                恢复倒计时 <strong id="readinessRecHours">-- h</strong>
+                <span class="meta-gap">状态</span>
+                <strong class="text-emerald" id="readinessStateText">高效训练</strong>
+              </div>
+              <p class="wide-desc" id="readinessDesc">适合稳态有氧、力量或适度节奏课</p>
+            </div>
+          </div>
+
+          <div id="overviewContributors" class="contributors-grid-2"></div>
+        </article>
+
+        <!-- Right: Running Fitness Index -->
+        <article class="card fitness-overview-card">
+          <div class="wide-hero-top">
+            <div class="mini-ring-wrap" id="ringFitness"></div>
+            <div class="wide-hero-info">
+              <div class="wide-title-line">
+                <div class="wide-title-group">
+                  <h2>运动指数</h2>
+                  <span class="source-caption" id="fitnessEngineTag">Multi-Sport</span>
+                </div>
+                <span id="fitnessBadge" class="pill pill-blue-soft">资深进阶 · 巅峰 90</span>
+              </div>
+              <div class="wide-meta-line" id="fitnessMetaLine">
+                有效 VDOT <strong id="fitnessVdot">--</strong>
+                <span class="meta-gap">骑行 FTP</span>
+                <strong class="text-amber-dark" id="fitnessPeakVdot">--</strong>
+              </div>
+              <p class="wide-desc" id="fitnessSummary">当前综合能力约为巅峰的 --%</p>
+            </div>
+          </div>
+
+          <div class="pmc-mini-boxes">
+            <div class="pmc-mini-box">
+              <span class="pmc-mini-label">基础体能 CTL</span>
+              <strong class="pmc-mini-val text-blue" id="ovCtl">--</strong>
+            </div>
+            <div class="pmc-mini-box">
+              <span class="pmc-mini-label">急性疲劳 ATL</span>
+              <strong class="pmc-mini-val text-orange" id="ovAtl">--</strong>
+            </div>
+            <div class="pmc-mini-box">
+              <span class="pmc-mini-label">负荷倾向 TSB</span>
+              <strong class="pmc-mini-val text-emerald" id="ovTsb">--</strong>
+            </div>
+          </div>
+
+          <div class="fitness-card-bottom">
+            <div class="race-quick-summary">
+              预测全马 <strong id="ovPredFm">--:--:--</strong> · 10K <strong id="ovPred10k">--:--</strong>
+            </div>
+            <button class="ghost-pill-btn" data-goto-tab="athletic">查看运动能力详情 →</button>
+          </div>
+        </article>
+      </div>
+
+      <!-- Row 3: Health Monitor Vitals Radar & Sleep Architecture -->
+      <div class="grid-bottom-split">
+        <!-- Left: Health Monitor 14-day Baseline -->
+        <article class="card">
+          <div class="card-head-between mb-14">
+            <div class="section-label">
+              <span class="dot dot-green"></span>
+              <span>Health Monitor 体征雷达 (对照 14 天个人基线)</span>
+            </div>
+            <span class="muted-meta" id="vitalsWindowText">基线窗口 14 晚</span>
+          </div>
+          <div id="vitalsRadarGrid" class="vitals-grid-6"></div>
+        </article>
+
+        <!-- Right: Last Night Sleep Structure -->
+        <article class="card sleep-struct-card">
+          <div class="card-head-between mb-10">
+            <div class="section-label">
+              <span class="dot dot-indigo"></span>
+              <span id="sleepStructTitle">昨晚睡眠结构 (-- 醒来)</span>
+            </div>
+            <span class="muted-meta" id="sleepEfficiencyMeta">效率 --% · 起身 -- min</span>
+          </div>
+
+          <div class="sleep-hero-row">
+            <div class="sleep-big-dur" id="sleepBigDur">--h --m</div>
+            <span class="pill pill-indigo-soft" id="sleepWindowPill">00:32 → 07:30</span>
+          </div>
+
+          <div id="sleepStackedBar" class="sleep-stacked-bar"></div>
+
+          <div class="sleep-stage-boxes">
+            <div class="sleep-stage-box">
+              <span class="stage-name"><i class="dot dot-deep"></i>深睡</span>
+              <strong id="stageDeep">--m</strong>
+            </div>
+            <div class="sleep-stage-box">
+              <span class="stage-name"><i class="dot dot-core"></i>核心</span>
+              <strong id="stageCore">--m</strong>
+            </div>
+            <div class="sleep-stage-box">
+              <span class="stage-name"><i class="dot dot-rem"></i>REM</span>
+              <strong id="stageRem">--m</strong>
+            </div>
+            <div class="sleep-stage-box">
+              <span class="stage-name"><i class="dot dot-awake"></i>清醒</span>
+              <strong id="stageAwake">--m</strong>
+            </div>
+          </div>
+
+          <div class="sleep-14d-chart-wrap" id="sleep14dChart"></div>
+        </article>
+      </div>
+
+      <!-- Bottom Row (最下面 · 半宽尺寸 + 上下拉宽舒展排版): Body & Bilateral Knee Injury Status -->
+      <div class="injury-bottom-wrap">
+        <article class="card injury-half-card roomy-injury-bottom">
+          <div class="card-head-between mb-12">
+            <div class="section-label">
+              <span class="dot dot-orange"></span>
+              <span>身体与伤病追踪 · 双膝监控</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <span id="injuryVerdictPill" class="pill pill-green-soft">冲击平稳</span>
+              <button id="btnToggleInjuryLog" class="ghost-pill-btn" style="padding:4px 11px;font-size:11.5px">打卡 / 更新核磁</button>
+            </div>
+          </div>
+
+          <div id="injuryCardsGrid" class="injury-half-body"></div>
+
+          <!-- Collapsible Quick Check-in & MRI Editor -->
+          <div id="injuryEditorDrawer" class="injury-drawer hidden">
+            <div class="injury-form-box mb-6">
+              <h4>今日双膝体感打卡</h4>
+              <div class="injury-inline-fields">
+                <label>左膝痛(0-10) <input type="number" id="injLeftPain" min="0" max="10" value="2" /></label>
+                <label>右膝痛(0-10) <input type="number" id="injRightPain" min="0" max="10" value="2" /></label>
+                <label>积液/肿胀
+                  <select id="injSwelling"><option value="无">无</option><option value="轻微">轻微</option><option value="明显">明显</option></select>
+                </label>
+                <label>晨僵
+                  <select id="injStiffness"><option value="无">无</option><option value="轻微">轻微</option><option value="明显">明显</option></select>
+                </label>
+                <label style="flex-direction:row;align-items:center;gap:5px;padding-top:14px">
+                  <input type="checkbox" id="injRehabDone" style="width:auto" /> 已做护膝激活
+                </label>
+              </div>
+              <div class="copy-row mt-6">
+                <input type="text" id="injNote" placeholder="跑/骑后反应备注..." />
+                <button id="btnSaveInjuryLog" class="primary-btn" style="padding:6px 12px">保存</button>
+              </div>
+            </div>
+
+            <div class="injury-form-box">
+              <h4>双膝核磁 (MRI) 摘要维护</h4>
+              <div class="injury-mri-edit-grid">
+                <div>
+                  <input type="text" id="mriLeftTag" placeholder="左膝状态标签" class="mb-6" />
+                  <textarea id="mriLeftDiag" rows="2" placeholder="左膝 MRI 结论..."></textarea>
+                </div>
+                <div>
+                  <input type="text" id="mriRightTag" placeholder="右膝状态标签" class="mb-6" />
+                  <textarea id="mriRightDiag" rows="2" placeholder="右膝 MRI 结论..."></textarea>
+                </div>
+              </div>
+              <div style="display:flex;justify-content:flex-end;margin-top:6px">
+                <button id="btnSaveMriProfile" class="secondary-btn" style="padding:5px 11px">更新核磁</button>
+              </div>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: 运动能力 (ATHLETIC) ==================== -->
+    <section id="tab-athletic" class="tab-panel">
+      <!-- Row 1: 4 Summary KPI Cards -->
+      <div class="grid-4">
+        <article class="card kpi-mini-card">
+          <div class="card-head-between">
+            <span class="kpi-title">训练准备指数</span>
+            <span class="pill pill-blue-soft" id="athReadyBadge">良好 · 可训练</span>
+          </div>
+          <div class="kpi-big-line">
+            <strong class="text-sky" id="athReadyScore">83</strong>
+            <span class="kpi-sub-unit">/100</span>
+          </div>
+          <div class="kpi-foot" id="athReadyFoot">预计恢复倒计时 10 h · 高效训练</div>
+        </article>
+
+        <article class="card kpi-mini-card">
+          <div class="card-head-between">
+            <span class="kpi-title">运动指数 (多项综合)</span>
+            <span class="pill pill-blue-soft" id="athFitBadge">资深进阶</span>
+          </div>
+          <div class="kpi-big-line">
+            <strong class="text-blue" id="athFitScore">77</strong>
+            <span class="kpi-sub-unit" id="athFitPeakText">vs 巅峰 90</span>
+          </div>
+          <div class="kpi-foot" id="athFitFoot">跑步 · 骑行 · 游泳 · 力量综合评估</div>
+        </article>
+
+        <article class="card kpi-mini-card">
+          <div class="card-head-between">
+            <span class="kpi-title" id="athVo2Title">Garmin VO₂max &amp; 生理阈值</span>
+            <span class="pill pill-green-soft" id="athVo2Badge">前 5%</span>
+          </div>
+          <div class="kpi-big-line">
+            <strong id="athVo2Aw">54.4</strong>
+            <span class="kpi-sub-unit" id="athVo2Unit">Garmin</span>
+          </div>
+          <div class="kpi-foot" id="athVo2Foot">LTHR 168 / 4:23 · FTP 225W</div>
+        </article>
+
+        <article class="card kpi-mini-card">
+          <div class="card-head-between">
+            <span class="kpi-title">28 天力量训练</span>
+            <span class="pill pill-red-soft" id="athStrBadge">目标 8 次</span>
+          </div>
+          <div class="kpi-big-line">
+            <strong id="athStrCount">2</strong>
+            <span class="kpi-sub-unit" id="athStrUnit">次 / 13.8m</span>
+          </div>
+          <div class="kpi-foot" id="athStrFoot">缺口 6 次 · 影响爬坡与护踝</div>
+        </article>
+      </div>
+
+      <!-- Row 2: 4D Running Radar + 28d Training Readiness Trend -->
+      <div class="grid-athletic-mid">
+        <!-- Left: 4D Diamond Radar -->
+        <article class="card">
+          <div class="card-head-between mb-8">
+            <div class="section-label">
+              <span class="dot dot-blue"></span>
+              <span id="radarCardTitle">运动四维雷达 (跑步 · 骑行 · 游泳 · 力量)</span>
+            </div>
+            <span class="muted-meta" id="radarEfMeta">近 6 周 -- h</span>
+          </div>
+
+          <div id="radar4dSvgWrap" class="radar-svg-wrap"></div>
+
+          <div class="radar-legend">
+            <span><i class="dot dot-blue"></i>当前能力</span>
+            <span><i class="dot dot-orange"></i><span id="radarLegendPeak">2024 巅峰</span></span>
+          </div>
+
+          <div id="radarBarsList" class="radar-bars-list"></div>
+        </article>
+
+        <!-- Right: 28-Day Training Readiness Trend -->
+        <article class="card">
+          <div class="card-head-between mb-8">
+            <div class="section-label">
+              <span class="dot dot-green"></span>
+              <span>训练准备指数趋势 (近 28 天)</span>
+            </div>
+            <span class="muted-meta">70+ 可正常训练 · 85+ 巅峰状态</span>
+          </div>
+
+          <div id="readiness28dChart" class="chart-stage-28d"></div>
+
+          <div id="athleticContributors" class="contributors-grid-3 mt-14"></div>
+        </article>
+      </div>
+
+      <!-- Row 3: 90-Day PMC Performance Management Chart -->
+      <article class="card">
+        <div class="card-head-between mb-10">
+          <div class="section-label">
+            <span class="dot dot-indigo"></span>
+            <span>90 天体能管理曲线 PMC (基础体能 CTL · 急性疲劳 ATL · 负荷倾向 TSB)</span>
+          </div>
+          <div class="pmc-header-readout">
+            <span>CTL <strong class="text-blue" id="pmcHeadCtl">37.3</strong></span>
+            <span>ATL <strong class="text-orange" id="pmcHeadAtl">36.9</strong></span>
+            <span>TSB <strong class="text-emerald" id="pmcHeadTsb">+0.4</strong></span>
+          </div>
+        </div>
+        <div id="pmc90dChart" class="chart-stage-pmc"></div>
+      </article>
+
+      <!-- Row 4: Real-Time Race Predictions (Jack Daniels VDOT) -->
+      <article class="card">
+        <div class="card-head-between mb-14">
+          <div class="section-label">
+            <span class="dot dot-orange"></span>
+            <span id="racePredTitle">实时比赛成绩预测 (Jack Daniels VDOT 47.3)</span>
+          </div>
+          <span class="muted-meta">对照历史 PB · 按近期平路跑次极限心率效率估算</span>
+        </div>
+        <div id="racePredictionsGrid" class="grid-4"></div>
+      </article>
+    </section>
+
+    <!-- ==================== TAB 3: 体征与恢复 (VITALS & RECOVERY) ==================== -->
+    <section id="tab-vitals" class="tab-panel">
+      <div class="grid-2">
+        <article class="card">
+          <div class="card-head-between mb-10">
+            <div class="section-label">
+              <span class="dot dot-green"></span>
+              <span>夜间 HRV 趋势与恢复波动 (近 30 天)</span>
+            </div>
+            <span class="muted-meta">单位: ms (SDNN / rMSSD)</span>
+          </div>
+          <div id="vitalsHrvChart" class="chart-stage-generic"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-head-between mb-10">
+            <div class="section-label">
+              <span class="dot dot-sky"></span>
+              <span>静息心率 RHR 与 睡眠均心率 (近 30 天)</span>
+            </div>
+            <span class="muted-meta">单位: bpm</span>
+          </div>
+          <div id="vitalsHrChart" class="chart-stage-generic"></div>
+        </article>
+      </div>
+
+      <div class="grid-2">
+        <article class="card">
+          <div class="card-head-between mb-10">
+            <div class="section-label">
+              <span class="dot dot-orange"></span>
+              <span id="vitalsThirdTitle">夜间睡眠压力趋势 (Garmin)</span>
+            </div>
+            <span class="muted-meta" id="vitalsThirdUnit">单位: /100 (越低越放松)</span>
+          </div>
+          <div id="vitalsTempChart" class="chart-stage-generic"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-head-between mb-10">
+            <div class="section-label">
+              <span class="dot dot-indigo"></span>
+              <span>夜间血氧 SpO2 与 精力储备 Energy Bank</span>
+            </div>
+            <span class="muted-meta">血氧 % / 精力储备 %</span>
+          </div>
+          <div id="vitalsSpo2Chart" class="chart-stage-generic"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: 运动记录 (ACTIVITIES) ==================== -->
+    <section id="tab-activities" class="tab-panel">
+      <article class="card">
+        <div class="activities-toolbar">
+          <div class="filter-pills" id="actCategoryFilters">
+            <button class="filter-pill active" data-cat="all">全部运动</button>
+            <button class="filter-pill" data-cat="running">跑步</button>
+            <button class="filter-pill" data-cat="cycling">骑行</button>
+            <button class="filter-pill" data-cat="swimming">游泳</button>
+            <button class="filter-pill" data-cat="strength">力量训练</button>
+            <button class="filter-pill" data-cat="trail">越野</button>
+          </div>
+          <div class="filter-pills" id="actSourceFilters">
+            <button class="filter-pill active" data-src="all">全部来源</button>
+            <button class="filter-pill" data-src="garmin">Garmin</button>
+            <button class="filter-pill" data-src="strava">Strava</button>
+          </div>
+        </div>
+
+        <div id="actSummaryStrip" class="act-summary-strip"></div>
+
+        <div class="table-scroll">
+          <table class="act-table">
+            <thead>
+              <tr>
+                <th>日期</th>
+                <th>活动名称</th>
+                <th>数据源</th>
+                <th>距离</th>
+                <th>时长</th>
+                <th>配速</th>
+                <th>平均/最大心率</th>
+                <th>爬升</th>
+                <th>负荷 TRIMP</th>
+                <th>有氧效率 EF</th>
+              </tr>
+            </thead>
+            <tbody id="activitiesTableBody"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <!-- ==================== TAB 5: 档案与追踪 (PROFILE & DATA HUB) ==================== -->
+    <section id="tab-profile" class="tab-panel">
+      <div class="hub-intro-banner card">
+        <div>
+          <h2 class="hub-banner-title">Garmin + Strava 实时数据接入中心</h2>
+          <p class="hub-banner-desc">已为您配置为纯 <strong>Garmin Connect (国服/国际服)</strong> + <strong>Strava API</strong> 双源融合模式。系统自动对同一次训练合并去重、后台定时轮询并通过 SSE 实时推送到当前 Chrome 页面。</p>
+        </div>
+        <button id="syncAllHubBtn" class="primary-btn">立即全量同步</button>
+      </div>
+
+      <!-- 2 Data Source Connection Cards -->
+      <div class="grid-2">
+        <!-- Source 1: Garmin Connect -->
+        <article class="card source-card">
+          <div class="card-head-between">
+            <div class="source-brand">
+              <span class="source-badge badge-garmin">▲</span>
+              <div>
+                <h3>Garmin Connect 佳明</h3>
+                <span class="muted-meta">训练准备指数 · 夜间 HRV · 精力储备 · 乳酸阈 · 跑步记录</span>
+              </div>
+            </div>
+            <span id="statusBadgeGarmin" class="pill pill-gray">未接入</span>
+          </div>
+
+          <div class="form-group">
+            <label>服务器区域</label>
+            <div class="radio-pills">
+              <label class="radio-pill">
+                <input type="radio" name="garminRegion" value="cn" checked />
+                <span>佳明中国区 (garmin.cn)</span>
+              </label>
+              <label class="radio-pill">
+                <input type="radio" name="garminRegion" value="global" />
+                <span>国际区 (garmin.com)</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Garmin 账号邮箱 / 手机号</label>
+            <input type="text" id="garminEmail" placeholder="name@example.com" autocomplete="username" />
+          </div>
+
+          <div class="form-group">
+            <label>Garmin 登录密码</label>
+            <input type="password" id="garminPassword" placeholder="输入密码（仅加密缓存 OAuth 会话于本地）" autocomplete="current-password" />
+          </div>
+
+          <div id="garminMfaBox" class="form-group hidden">
+            <label class="text-orange">两步验证码 (2FA / MFA)</label>
+            <input type="text" id="garminMfaCode" placeholder="输入短信或邮箱收到的 6 位验证码" />
+          </div>
+
+          <div class="form-group">
+            <label>首次回溯天数</label>
+            <select id="garminSyncDays">
+              <option value="30">最近 30 天（推荐，速度快）</option>
+              <option value="90">最近 90 天（完整构建 90 天 PMC 曲线）</option>
+            </select>
+          </div>
+
+          <button id="btnConnectGarmin" class="primary-btn full-w mt-8">登录并同步 Garmin 数据</button>
+          <div id="garminFeedback" class="feedback-msg"></div>
+        </article>
+
+        <!-- Source 3: Strava -->
+        <article class="card source-card">
+          <div class="card-head-between">
+            <div class="source-brand">
+              <span class="source-badge badge-strava">S</span>
+              <div>
+                <h3>Strava 运动社区</h3>
+                <span class="muted-meta">历史运动流 · 相对负荷 Suffer Score · 赛道最佳 PB</span>
+              </div>
+            </div>
+            <span id="statusBadgeStrava" class="pill pill-gray">未接入</span>
+          </div>
+
+          <div class="source-alert info">
+            <strong>30 秒获取 API 密钥</strong>（Strava 官方不支持直接输邮箱密码）：<br/>
+            1. 登录网页 <a href="https://www.strava.com/settings/api" target="_blank" rel="noopener">strava.com/settings/api</a>（首次打开随便填名称 <code>PULSE</code>、网站 <code>http://localhost:8765</code>）<br/>
+            2. <strong>授权回调域 (Authorization Callback Domain)</strong> 必填：<code>localhost</code><br/>
+            3. 复制生成的<strong>纯数字 Client ID</strong> 与 <strong>40 位 Client Secret</strong> 填入下方：
+          </div>
+
+          <div class="form-group">
+            <label>Strava API Client ID（纯数字编号，非登录邮箱）</label>
+            <input type="text" id="stravaClientId" inputmode="numeric" placeholder="纯数字 ID，例如: 142857（勿填邮箱）" />
+          </div>
+
+          <div class="form-group">
+            <label>Strava API Client Secret（40 位密钥，非登录密码）</label>
+            <input type="password" id="stravaClientSecret" placeholder="粘贴 API 页面上的 40 位 Client Secret" />
+          </div>
+
+          <button id="btnConnectStravaOauth" class="primary-btn btn-strava full-w">一键跳转 Strava OAuth 授权</button>
+          <div id="stravaFeedback" class="feedback-msg"></div>
+
+          <div class="form-divider"><span>或方式 B：直填 Access Token</span></div>
+
+          <div class="copy-row">
+            <input type="password" id="stravaDirectToken" placeholder="粘贴包含 activity:read_all 权限的 Access Token" />
+            <button id="btnConnectStravaToken" class="secondary-btn">同步</button>
+          </div>
+
+          <div class="form-divider"><span>或方式 C：免 API 上传 Strava 导出包</span></div>
+
+          <label class="upload-dropzone" id="stravaDropzone">
+            <input type="file" id="stravaFileInput" accept=".zip,.csv" hidden />
+            <span id="stravaUploadText">点击上传 Strava 导出压缩包 (.zip) 或 activities.csv</span>
+          </label>
+        </article>
+      </div>
+
+      <!-- Athlete Physiological Profile Settings -->
+      <article class="card mt-16">
+        <div class="card-head-between mb-14">
+          <div class="section-label">
+            <span class="dot dot-sky"></span>
+            <span>运动员生理档案与看板实时刷新设置</span>
+          </div>
+          <button id="btnSaveProfile" class="primary-btn">保存档案配置</button>
+        </div>
+
+        <div class="profile-form-grid">
+          <div class="form-group">
+            <label>显示姓名</label>
+            <input type="text" id="profName" placeholder="方科" />
+          </div>
+          <div class="form-group">
+            <label>最大心率 Max HR (bpm)</label>
+            <input type="number" id="profMaxHr" placeholder="190" />
+          </div>
+          <div class="form-group">
+            <label>日常静息心率 RHR (bpm)</label>
+            <input type="number" id="profRhr" placeholder="52" />
+          </div>
+          <div class="form-group">
+            <label>乳酸阈心率 LTHR (bpm)</label>
+            <input type="number" id="profLthr" placeholder="164" />
+          </div>
+          <div class="form-group">
+            <label>Garmin VO₂max</label>
+            <input type="number" step="0.1" id="profVo2Garmin" placeholder="54.4" />
+          </div>
+          <div class="form-group">
+            <label>骑行 FTP (W)</label>
+            <input type="number" id="profCyclingFtp" placeholder="225" />
+          </div>
+          <div class="form-group">
+            <label>28 天力量训练目标 (次)</label>
+            <input type="number" id="profStrengthTarget" placeholder="8" />
+          </div>
+          <div class="form-group">
+            <label>Chrome 后台自动同步间隔</label>
+            <select id="profAutoSyncMin">
+              <option value="5">每 5 分钟</option>
+              <option value="15" selected>每 15 分钟</option>
+              <option value="30">每 30 分钟</option>
+              <option value="60">每 60 分钟</option>
+            </select>
+          </div>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <!-- Floating Tooltip for Interactive SVG Charts -->
+  <div id="chartTooltip" class="chart-tooltip hidden"></div>
+
+  <!-- Cloud Privacy AES-256 Unlock Modal (Only shown on GitHub Pages static cloud URL) -->
+  <div id="unlockModal" class="unlock-backdrop hidden">
+    <div class="unlock-card card">
+      <div class="brand-logo" style="margin:0 auto 12px;width:44px;height:44px">
+        <svg viewBox="0 0 36 36" fill="none">
+          <path d="M6 19.5h5.2l3.1-7.2 5.2 13.4 3.8-8.6 2.3 2.4H30" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <h2 style="font-size:18px;font-weight:800;margin-bottom:6px">PULSE · 隐私加密云端看板</h2>
+      <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:14px">当前为跨设备云端加密快照（AES-256-GCM 端到端保护），请输入访问口令在浏览器本地解密查看。</p>
+      <input type="password" id="unlockPassInput" placeholder="输入 PULSE 访问口令" style="width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--border-card);background:var(--bg-subcard);color:var(--text-main);font-size:14px;margin-bottom:10px;text-align:center" />
+      <label style="display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;color:var(--text-secondary);margin-bottom:14px;cursor:pointer">
+        <input type="checkbox" id="unlockRememberChk" checked /> 在此设备浏览器记住口令（下次免输秒开）
+      </label>
+      <button id="btnUnlockConfirm" class="primary-btn full-w" style="padding:10px">解锁进入看板</button>
+      <div id="unlockErrorMsg" style="color:#dc2626;font-size:12px;margin-top:8px;min-height:16px"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
