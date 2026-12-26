@@ -1286,6 +1286,51 @@ function getApiBase() {
   return localStorage.getItem("pulse_remote_api") || "";
 }
 
+function getLocalOverrides() {
+  try {
+    return JSON.parse(localStorage.getItem("pulse_local_overrides") || "{}");
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveLocalOverrides(patch) {
+  const cur = getLocalOverrides();
+  const next = { ...cur, ...patch };
+  localStorage.setItem("pulse_local_overrides", JSON.stringify(next));
+  return next;
+}
+
+function applyLocalOverrides(data) {
+  if (!data || !IS_STATIC_CLOUD) return data;
+  const ov = getLocalOverrides();
+  if (ov.profile) {
+    data.meta = data.meta || {};
+    data.meta.profile = { ...(data.meta.profile || {}), ...ov.profile };
+    if (ov.profile.name) data.meta.athlete_name = ov.profile.name;
+    if (ov.profile.vo2max_garmin && data.athletic?.top_cards) {
+      data.athletic.top_cards.vo2max_garmin = Number(ov.profile.vo2max_garmin);
+      if (data.overview?.energy_bank) data.overview.energy_bank.vo2max = Number(ov.profile.vo2max_garmin);
+    }
+    if (ov.profile.cycling_ftp && data.athletic?.top_cards) {
+      data.athletic.top_cards.cycling_ftp = Number(ov.profile.cycling_ftp);
+      if (data.overview?.running_fitness) data.overview.running_fitness.cycling_ftp = Number(ov.profile.cycling_ftp);
+    }
+    if (ov.profile.lthr_bpm && data.athletic?.top_cards) {
+      data.athletic.top_cards.lthr_bpm = Number(ov.profile.lthr_bpm);
+    }
+    if (ov.profile.strength_target_28d && data.athletic?.top_cards) {
+      const tgt = Number(ov.profile.strength_target_28d);
+      data.athletic.top_cards.strength_28d_target = tgt;
+      data.athletic.top_cards.strength_28d_gap = Math.max(0, tgt - (data.athletic.top_cards.strength_28d_count || 0));
+    }
+  }
+  if (ov.injury_log && data.overview?.injury_tracker) {
+    data.overview.injury_tracker.latest_log = { ...(data.overview.injury_tracker.latest_log || {}), ...ov.injury_log };
+  }
+  return data;
+}
+
 async function loadDashboard() {
   const apiBase = getApiBase();
   // 1) Try Live Interactive Server (local Mac mini / Cloudflare HTTPS Tunnel)
@@ -1308,7 +1353,7 @@ async function loadDashboard() {
   try {
     const plainResp = await fetch(`./data/dashboard.json?t=${Date.now()}`, { cache: "no-store" });
     if (plainResp.ok) {
-      const data = await plainResp.json();
+      const data = applyLocalOverrides(await plainResp.json());
       $("unlockModal")?.classList.add("hidden");
       renderAll(data);
       const exp = data.cloud_snapshot?.exported_at || "";
@@ -1563,7 +1608,7 @@ function setupEventListeners() {
     });
   }
 
-  // 4. Athlete Profile Save
+  // 4. Athlete Profile Save (works on both Local Server and GitHub Pages Cloud Mode!)
   $("btnSaveProfile").addEventListener("click", async () => {
     const body = {
       name: $("profName").value.trim(),
@@ -1575,15 +1620,31 @@ function setupEventListeners() {
       strength_target_28d: Number($("profStrengthTarget").value),
       auto_sync_minutes: Number($("profAutoSyncMin").value),
     };
-    const resp = await fetch("/api/profile", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const res = await resp.json();
-    if (res.ok) {
-      showToast("生理档案与自动刷新设置已更新");
-      await loadDashboard();
+    if (IS_STATIC_CLOUD && !getApiBase()) {
+      saveLocalOverrides({ profile: body });
+      if (STATE.data) {
+        renderAll(applyLocalOverrides(STATE.data));
+      }
+      showToast(`✅ 档案已保存（${body.name || "已更新"}），本设备已即时生效`);
+      return;
+    }
+    try {
+      const resp = await fetch(`${getApiBase()}/api/profile`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const res = await resp.json();
+      if (res.ok) {
+        showToast("✅ 生理档案与自动刷新设置已保存");
+        await loadDashboard();
+      } else {
+        showToast(`保存失败：${res.error || "请稍后重试"}`);
+      }
+    } catch (err) {
+      saveLocalOverrides({ profile: body });
+      if (STATE.data) renderAll(applyLocalOverrides(STATE.data));
+      showToast("✅ 已保存在本地浏览器并生效");
     }
   });
 
@@ -1634,18 +1695,26 @@ function setupEventListeners() {
   }
   if ($("btnSaveInjuryLog")) {
     $("btnSaveInjuryLog").addEventListener("click", async () => {
-      const resp = await fetch("/api/injury", {
+      const logPayload = {
+        mode: "log",
+        left_pain: Number($("injLeftPain").value || 0),
+        right_pain: Number($("injRightPain").value || 0),
+        swelling: $("injSwelling").value,
+        stiffness: $("injStiffness").value,
+        rehab_done: $("injRehabDone").checked,
+        note: $("injNote").value.trim(),
+      };
+      if (IS_STATIC_CLOUD && !getApiBase()) {
+        saveLocalOverrides({ injury_log: logPayload });
+        $("injuryEditorDrawer").classList.add("hidden");
+        if (STATE.data) renderAll(applyLocalOverrides(STATE.data));
+        showToast("✅ 今日双膝体感打卡已保存在本设备");
+        return;
+      }
+      const resp = await fetch(`${getApiBase()}/api/injury`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: "log",
-          left_pain: Number($("injLeftPain").value || 0),
-          right_pain: Number($("injRightPain").value || 0),
-          swelling: $("injSwelling").value,
-          stiffness: $("injStiffness").value,
-          rehab_done: $("injRehabDone").checked,
-          note: $("injNote").value.trim(),
-        }),
+        body: JSON.stringify(logPayload),
       });
       const res = await resp.json();
       if (res.ok) {
