@@ -838,9 +838,14 @@ function buildPainDots(pain) {
 function renderDailyBrief(brief) {
   const box = $("dailyBriefBody");
   const pill = $("briefIntensityPill");
+  const titleEl = $("briefCardTitle");
   const slpBox = $("sleepAnalysisBody");
   const slpPill = $("sleepAnalysisPill");
   if (!box || !brief) return;
+
+  if (titleEl && brief.card_title) {
+    titleEl.textContent = brief.card_title;
+  }
 
   const pCls = brief.intensity_level === "green"
     ? "pill-green-soft"
@@ -850,12 +855,32 @@ function renderDailyBrief(brief) {
   pill.className = `pill ${pCls}`;
   pill.textContent = brief.intensity_tag || "训练建议";
 
-  box.innerHTML = `
-    <div class="brief-line"><strong>身体恢复状态：</strong>${brief.body_summary}</div>
-    <div class="brief-advice-box lvl-${brief.intensity_level || "amber"}">
-      <strong>今日训练强度建议：</strong>${brief.intensity_advice}
-    </div>
-  `;
+  if (brief.mode === "completed_review" && (brief.completed_reviews || []).length > 0) {
+    const itemsHtml = brief.completed_reviews.map((r, i) => `
+      <div class="completed-review-item">
+        <div class="cr-head">
+          <span>${r.icon} ${i + 1}. ${r.name}</span>
+          <span class="pill pill-green-soft" style="font-size:10px;padding:1px 7px">${r.source}</span>
+        </div>
+        <div class="cr-metrics">${r.metrics}</div>
+        <div class="cr-comment">${r.comment}</div>
+      </div>
+    `).join("");
+
+    box.innerHTML = `
+      <div class="completed-review-list">${itemsHtml}</div>
+      <div class="brief-advice-box lvl-${brief.intensity_level || "green"}">
+        <strong>综合点评与晚间恢复：</strong>${brief.intensity_advice}
+      </div>
+    `;
+  } else {
+    box.innerHTML = `
+      <div class="brief-line"><strong>身体恢复状态：</strong>${brief.body_summary}</div>
+      <div class="brief-advice-box lvl-${brief.intensity_level || "amber"}">
+        <strong>今日训练强度建议：</strong>${brief.intensity_advice}
+      </div>
+    `;
+  }
 
   if (slpBox && slpPill) {
     const sCls = brief.sleep_level === "green"
@@ -968,6 +993,7 @@ function renderDetailedWorkout(cal, overview) {
   });
 
   const todayPlans = cal.today_workouts || [];
+  const todayDone = cal.today_completed || [];
   let activePlan = allPlans.find((p) => p.id === SELECTED_PLAN_ID);
   if (!activePlan) {
     activePlan = todayPlans[0] || (cal.upcoming || [])[0] || allPlans[allPlans.length - 1] || null;
@@ -977,7 +1003,24 @@ function renderDetailedWorkout(cal, overview) {
   const catIcon = { running: "🏃", trail: "⛰️", cycling: "🚴", swimming: "🏊", strength: "🏋️" };
   const catName = { running: "跑步", trail: "越野", cycling: "骑行", swimming: "游泳", strength: "力量" };
 
-  if (!activePlan) {
+  // Build multi-sport completed badges for Today (supports 1, 2, 3+ workouts!)
+  const doneHtml = todayDone.length
+    ? `<div class="today-done-list">${todayDone.map((a) => {
+        const ic = catIcon[a.category] || "🏅";
+        const dist = a.category === "swimming" && a.distance_km > 0
+          ? `${Math.round(a.distance_km * 1000)}m`
+          : (a.distance_km > 0 ? `${a.distance_km}km` : "");
+        const meta = [dist, a.duration_label].filter(Boolean).join(" · ");
+        return `
+          <div class="today-done-chip">
+            <span><strong>✓ ${ic} ${a.name}</strong></span>
+            <span class="today-done-meta">${meta}</span>
+          </div>
+        `;
+      }).join("")}</div>`
+    : "";
+
+  if (!activePlan && !todayDone.length) {
     heading.textContent = "今日课表";
     pill.textContent = `${cal.today_weekday || ""} ${cal.today.slice(5)}`;
     box.innerHTML = `
@@ -987,29 +1030,37 @@ function renderDetailedWorkout(cal, overview) {
     return;
   }
 
-  const isToday = activePlan.date === cal.today;
-  heading.textContent = isToday ? "今日课表" : "下节 / 选中课表";
-  pill.textContent = isToday
-    ? `今天 ${cal.today.slice(5)}`
-    : `${activePlan.weekday || ""} ${activePlan.date.slice(5)}`;
+  const isToday = activePlan && activePlan.date === cal.today;
+  if (todayDone.length > 0 && (!activePlan || isToday)) {
+    heading.textContent = `今日课表 · 已完成 ${todayDone.length} 项`;
+    pill.textContent = `今天 ${cal.today.slice(5)}`;
+  } else {
+    heading.textContent = isToday ? "今日课表" : "下节 / 选中课表";
+    pill.textContent = isToday
+      ? `今天 ${cal.today.slice(5)}`
+      : `${activePlan.weekday || ""} ${activePlan.date.slice(5)}`;
+  }
 
-  const icon = catIcon[activePlan.category] || "📋";
-  const cName = catName[activePlan.category] || activePlan.sport_type || "训练";
-  const metaBits = [cName];
-  if (activePlan.duration_label) metaBits.push(activePlan.duration_label);
-  if (activePlan.distance_km) metaBits.push(`${activePlan.distance_km} km`);
-  if (activePlan.steps_count) metaBits.push(`${activePlan.steps_count} 步`);
+  let planHtml = "";
+  if (activePlan) {
+    const icon = catIcon[activePlan.category] || "📋";
+    const cName = catName[activePlan.category] || activePlan.sport_type || "训练";
+    const metaBits = [cName];
+    if (activePlan.duration_label) metaBits.push(activePlan.duration_label);
+    if (activePlan.distance_km) metaBits.push(`${activePlan.distance_km} km`);
+    if (activePlan.steps_count) metaBits.push(`${activePlan.steps_count} 步`);
+    const restLine = !todayPlans.length && !todayDone.length
+      ? `<div class="today-rest-note">今日 (${cal.today_weekday} ${cal.today.slice(5)}) 为休息恢复日 · 预告下一节：</div>`
+      : "";
+    planHtml = `
+      ${restLine}
+      <div class="today-compact-title">${icon} ${activePlan.title}</div>
+      <div class="today-compact-meta">${metaBits.join(" · ")}</div>
+      <div class="today-compact-text">${summarizeWorkoutText(activePlan)}</div>
+    `;
+  }
 
-  const restLine = !todayPlans.length
-    ? `<div class="today-rest-note">今日 (${cal.today_weekday} ${cal.today.slice(5)}) 为休息恢复日 · 预告下一节：</div>`
-    : "";
-
-  box.innerHTML = `
-    ${restLine}
-    <div class="today-compact-title">${icon} ${activePlan.title}</div>
-    <div class="today-compact-meta">${metaBits.join(" · ")}</div>
-    <div class="today-compact-text">${summarizeWorkoutText(activePlan)}</div>
-  `;
+  box.innerHTML = `${doneHtml}${planHtml}`;
 }
 
 function renderWeeklyCalendar(cal) {
@@ -1049,10 +1100,13 @@ function renderWeeklyCalendar(cal) {
     });
 
     (day.completed || []).forEach((act) => {
-      const distTxt = act.distance_km > 0 ? `${act.distance_km} km · ` : "";
+      const cIcon = catIcon[act.category] || "🏅";
+      const distTxt = act.category === "swimming" && act.distance_km > 0
+        ? `${Math.round(act.distance_km * 1000)}m · `
+        : (act.distance_km > 0 ? `${act.distance_km} km · ` : "");
       cards.push(`
         <div class="cal-item completed">
-          <div class="cal-item-title">✓ ${act.name}</div>
+          <div class="cal-item-title">✓ ${cIcon} ${act.name}</div>
           <div class="cal-item-meta">${distTxt}${act.duration_label} · TRIMP ${act.trimp}</div>
         </div>
       `);

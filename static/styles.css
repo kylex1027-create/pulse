@@ -1533,6 +1533,75 @@ html, body {
   border-left-color: #4f46e5;
 }
 
+.completed-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.completed-review-item {
+  background: var(--bg-subcard);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid #10b981;
+  border-radius: 9px;
+  padding: 8px 11px;
+}
+
+.cr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-main);
+  margin-bottom: 3px;
+}
+
+.cr-metrics {
+  font-size: 11px;
+  font-weight: 600;
+  color: #0284c7;
+  margin-bottom: 3px;
+}
+
+.cr-comment {
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+
+.today-done-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 4px;
+}
+
+.today-done-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.25);
+  font-size: 12px;
+  color: var(--text-main);
+}
+
+.today-done-chip strong {
+  font-weight: 700;
+}
+
+.today-done-meta {
+  font-size: 11px;
+  color: #059669;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .injury-bottom-wrap {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

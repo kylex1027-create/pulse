@@ -891,37 +891,154 @@ def build_dashboard_payload() -> Dict[str, Any]:
     tmr_hard_note = ""
     if tomorrow_plan_list:
         tmr_titles = " / ".join(p["title"] for p in tomorrow_plan_list)
-        tmr_hard_note = f"同时为明日重点课表「{tmr_titles}」预留精力与右膝缓冲。"
+        tmr_hard_note = f"同时为明日计划「{tmr_titles}」留足恢复窗口。"
 
-    if max_pain >= 5:
-        intensity_tag = "停跑护膝 · 仅无冲击恢复"
-        intensity_level = "red"
-        intensity_advice = f"双膝痛感偏高（{max_pain}/10），建议暂停跑步冲击，将今日「{today_plan_str}」替换为泳池自由泳或超轻松平路高踏频骑行（RPE 2）。"
-    elif readiness_score >= 78 and energy_bank >= 68:
-        intensity_tag = "状态良好 · 可按计划足量执行"
-        intensity_level = "green"
-        intensity_advice = f"当前恢复度与体能储备匹配，今日「{today_plan_str}」可按计划正常完成，注意步频 178+ 或踏频 90+ 保护右膝。{tmr_hard_note}"
-    elif readiness_score >= 55:
-        intensity_tag = "建议中低强度 · 控心率稳态完成"
-        intensity_level = "amber"
-        intensity_advice = f"结合准备指数 {readiness_score} 与精力储备 {energy_bank}%，今日「{today_plan_str}」建议控制在有氧稳区（Z1–Z2 下限，心率 ≤142 bpm、体感 2–3），切勿盲目提速或加量。{tmr_hard_note}"
+    # Check ALL completed workouts today (supports 1, 2, 3+ multi-sport sessions!)
+    today_completed_raw = sorted(
+        [a for a in act_rows if a["date"] == today_iso_str],
+        key=lambda x: x.get("start_time") or "",
+    )
+
+    if today_completed_raw:
+        cat_icon_map = {"running": "🏃", "trail": "⛰️", "cycling": "🚴", "swimming": "🏊", "strength": "🏋️", "walking": "🚶"}
+        cat_cn_map = {"running": "跑步", "trail": "越野", "cycling": "骑行", "swimming": "游泳", "strength": "力量", "walking": "步行"}
+        completed_reviews = []
+        tot_trimp_today = 0.0
+        tot_dur_sec_today = 0
+        has_impact_run = False
+
+        for act in today_completed_raw:
+            cat = act.get("category") or "other"
+            if cat in ("running", "trail"):
+                has_impact_run = True
+            icon = cat_icon_map.get(cat, "🏅")
+            cat_cn = cat_cn_map.get(cat, "综合")
+            dist_m = float(act.get("distance_m") or 0)
+            dur_s = int(act.get("duration_sec") or 0)
+            tot_dur_sec_today += dur_s
+            trimp_v = float(act.get("trimp") or 0)
+            tot_trimp_today += trimp_v
+            avg_hr = round(float(act["avg_hr"])) if act.get("avg_hr") else None
+            max_hr_a = round(float(act["max_hr"])) if act.get("max_hr") else None
+            avg_pwr = round(float(act["avg_power"])) if act.get("avg_power") else None
+            ae_te = round(float(act["aerobic_te"]), 1) if act.get("aerobic_te") else None
+            an_te = round(float(act["anaerobic_te"]), 1) if act.get("anaerobic_te") else None
+            dur_txt = format_duration_hm(dur_s / 60.0)
+            if cat == "swimming" and dist_m > 0:
+                dist_txt = f"{int(round(dist_m)):,} m"
+            elif dist_m > 0:
+                dist_txt = f"{dist_m / 1000.0:.1f} km"
+            else:
+                dist_txt = ""
+
+            # Build per-session Garmin + Strava physiological evaluation
+            metrics_bits = [x for x in [dist_txt, dur_txt] if x]
+            if avg_hr:
+                metrics_bits.append(f"心率 {avg_hr}/{max_hr_a or '--'} bpm")
+            if avg_pwr:
+                metrics_bits.append(f"均功 {avg_pwr}W")
+            if ae_te is not None:
+                te_txt = f"有氧TE {ae_te}" + (f" / 无氧TE {an_te}" if an_te and an_te >= 0.5 else "")
+                metrics_bits.append(te_txt)
+            metrics_bits.append(f"TRIMP {trimp_v:.0f}")
+
+            # Smart training quality insight per workout
+            if cat == "cycling" and ((an_te and an_te >= 2.0) or (ae_te and ae_te >= 3.8) or (max_hr_a and max_hr_a >= lthr_bpm)):
+                verdict_line = f"高强度心肺刺激非常到位（峰值心率 {max_hr_a or '--'} bpm 触及阈值/VO₂max 区间，有氧 TE {ae_te or '--'}），高质量完成主课负荷。"
+            elif cat == "swimming" and dist_m >= 3000:
+                verdict_line = f"长距离耐力游表现出色（{int(round(dist_m)):,} m · 均心率稳控在 {avg_hr or '--'} bpm），零关节冲击下高效累积有氧容量。"
+            elif cat == "swimming":
+                verdict_line = f"泳池技术与有氧巡航衔接顺畅（均心率 {avg_hr or '--'} bpm），对下肢与双膝恢复极度友好。"
+            elif cat in ("running", "trail") and avg_hr and avg_hr <= 145:
+                verdict_line = f"心率控制优秀（均心率 {avg_hr} bpm 稳居有氧区间），有效积累跑量同时控制了右膝冲击压力。"
+            elif cat in ("running", "trail"):
+                verdict_line = f"跑步强度偏中高（均心率 {avg_hr or '--'} bpm），跑后次日注意观察右膝饱满度与晨僵反应。"
+            elif cat == "strength":
+                verdict_line = "核心与下肢稳定力量补强到位，有助于分担膝关节冲击并提升爬坡与踩踏经济性。"
+            else:
+                verdict_line = f"稳定完成 {cat_cn} 课表（TRIMP {trimp_v:.0f}），对整体体能储备形成正向贡献。"
+
+            completed_reviews.append(
+                {
+                    "icon": icon,
+                    "name": act.get("name") or cat_cn,
+                    "category": cat,
+                    "source": (act.get("source") or "garmin").upper(),
+                    "metrics": " · ".join(metrics_bits),
+                    "comment": verdict_line,
+                }
+            )
+
+        n_done = len(completed_reviews)
+        tot_dur_txt = format_duration_hm(tot_dur_sec_today / 60.0)
+        if tot_trimp_today >= 180:
+            intensity_tag = f"已完成 {n_done} 项 · 高负荷日 (TRIMP {tot_trimp_today:.0f})"
+            intensity_level = "red"
+            load_eval = f"今日累计完成 {n_done} 项训练（总时长 {tot_dur_txt}，总负荷 TRIMP {tot_trimp_today:.0f}），属于高负荷大课日！"
+        elif tot_trimp_today >= 90:
+            intensity_tag = f"已完成 {n_done} 项 · 充实训练 (TRIMP {tot_trimp_today:.0f})"
+            intensity_level = "green"
+            load_eval = f"今日完成 {n_done} 项训练（总时长 {tot_dur_txt}，总负荷 TRIMP {tot_trimp_today:.0f}），有氧与体能刺激充实。"
+        else:
+            intensity_tag = f"已完成 {n_done} 项 · 轻松恢复 (TRIMP {tot_trimp_today:.0f})"
+            intensity_level = "green"
+            load_eval = f"今日完成 {n_done} 项轻中度训练（总时长 {tot_dur_txt}，TRIMP {tot_trimp_today:.0f}），负荷可控。"
+
+        knee_note = (
+            "今日全程为无冲击项目（骑行/游泳），在拉满训练容量的同时完美避开了右膝骨髓水肿冲击；"
+            if not has_impact_run
+            else "今日包含跑步冲击，睡前可做股四头肌放松并留意次日右膝肿胀感；"
+        )
+        intensity_advice = f"{load_eval}{knee_note}今晚重点补充足量碳水与优质蛋白并保证 7.5h+ 睡眠。{tmr_hard_note}"
+
+        daily_brief = {
+            "mode": "completed_review",
+            "card_title": f"已完成训练点评（今日 {n_done} 项 · Garmin + Strava）",
+            "intensity_tag": intensity_tag,
+            "intensity_level": intensity_level,
+            "body_summary": body_verdict,
+            "intensity_advice": intensity_advice,
+            "completed_reviews": completed_reviews,
+            "today_plan_title": today_plan_str,
+            "sleep_tag": sleep_tag,
+            "sleep_level": sleep_level,
+            "sleep_headline": sleep_headline,
+            "sleep_stage_note": sleep_stage_note,
+            "sleep_autonomic_note": sleep_autonomic_note,
+        }
     else:
-        intensity_tag = "建议降阶减量 · 主动恢复优先"
-        intensity_level = "red"
-        intensity_advice = f"今日准备指数（{readiness_score}）与精力储备（{energy_bank}%）偏低，建议将今日「{today_plan_str}」缩减 25%–30% 时长或改为纯轻松散步/拉伸恢复。{tmr_hard_note}"
+        if max_pain >= 5:
+            intensity_tag = "停跑护膝 · 仅无冲击恢复"
+            intensity_level = "red"
+            intensity_advice = f"双膝痛感偏高（{max_pain}/10），建议暂停跑步冲击，将今日「{today_plan_str}」替换为泳池自由泳或超轻松平路高踏频骑行（RPE 2）。"
+        elif readiness_score >= 78 and energy_bank >= 68:
+            intensity_tag = "状态良好 · 可按计划足量执行"
+            intensity_level = "green"
+            intensity_advice = f"当前恢复度与体能储备匹配，今日「{today_plan_str}」可按计划正常完成，注意步频 178+ 或踏频 90+ 保护右膝。{tmr_hard_note}"
+        elif readiness_score >= 55:
+            intensity_tag = "建议中低强度 · 控心率稳态完成"
+            intensity_level = "amber"
+            intensity_advice = f"结合准备指数 {readiness_score} 与精力储备 {energy_bank}%，今日「{today_plan_str}」建议控制在有氧稳区（Z1–Z2 下限，心率 ≤142 bpm、体感 2–3），切勿盲目提速或加量。{tmr_hard_note}"
+        else:
+            intensity_tag = "建议降阶减量 · 主动恢复优先"
+            intensity_level = "red"
+            intensity_advice = f"今日准备指数（{readiness_score}）与精力储备（{energy_bank}%）偏低，建议将今日「{today_plan_str}」缩减 25%–30% 时长或改为纯轻松散步/拉伸恢复。{tmr_hard_note}"
 
-    daily_brief = {
-        "intensity_tag": intensity_tag,
-        "intensity_level": intensity_level,
-        "body_summary": body_verdict,
-        "intensity_advice": intensity_advice,
-        "today_plan_title": today_plan_str,
-        "sleep_tag": sleep_tag,
-        "sleep_level": sleep_level,
-        "sleep_headline": sleep_headline,
-        "sleep_stage_note": sleep_stage_note,
-        "sleep_autonomic_note": sleep_autonomic_note,
-    }
+        daily_brief = {
+            "mode": "pre_workout_advice",
+            "card_title": "今日身体状态分析与训练强度建议",
+            "intensity_tag": intensity_tag,
+            "intensity_level": intensity_level,
+            "body_summary": body_verdict,
+            "intensity_advice": intensity_advice,
+            "completed_reviews": [],
+            "today_plan_title": today_plan_str,
+            "sleep_tag": sleep_tag,
+            "sleep_level": sleep_level,
+            "sleep_headline": sleep_headline,
+            "sleep_stage_note": sleep_stage_note,
+            "sleep_autonomic_note": sleep_autonomic_note,
+        }
 
     injury_tracker = {
         "left_knee": injury_prof_rows.get("left_knee", {}),
@@ -977,6 +1094,7 @@ def build_dashboard_payload() -> Dict[str, Any]:
                 "today": today_iso_str,
                 "today_weekday": weekday_cn[today_date.weekday()],
                 "today_workouts": planned_by_date.get(today_iso_str, []),
+                "today_completed": completed_by_date.get(today_iso_str, []),
                 "week_days": week_days,
                 "upcoming": upcoming_planned,
             },
