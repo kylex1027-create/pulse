@@ -1249,8 +1249,21 @@ async function loadDashboard() {
     }
   }
 
-  // 2) Fallback / GitHub Pages Encrypted Cloud Snapshot Mode
+  // 2) Open Direct Cloud Snapshot Mode (zero password, instant open on any device)
   IS_STATIC_CLOUD = true;
+  try {
+    const plainResp = await fetch(`./data/dashboard.json?t=${Date.now()}`, { cache: "no-store" });
+    if (plainResp.ok) {
+      const data = await plainResp.json();
+      $("unlockModal")?.classList.add("hidden");
+      renderAll(data);
+      const exp = data.cloud_snapshot?.exported_at || "";
+      $("syncStatusText").textContent = `云端同步 ${exp ? exp.slice(11) : "实时"}`;
+      return;
+    }
+  } catch (_) {}
+
+  // Legacy encrypted fallback if dashboard.json is absent
   const encResp = await fetch(`./data/dashboard.enc.json?t=${Date.now()}`, { cache: "no-store" });
   if (!encResp.ok) {
     showToast("云端加密快照尚未生成");

@@ -76,37 +76,37 @@ def export_static_site(passcode: Optional[str] = None) -> Dict[str, Any]:
         with open(dst, "w", encoding="utf-8") as fh:
             fh.write(content)
 
-    # Build sanitized dashboard payload (strip email/config metadata before encrypting)
+    # Build sanitized dashboard payload (strip email/config/secret metadata)
     payload = build_dashboard_payload()
     if "meta" in payload and "sources" in payload["meta"]:
         for s in payload["meta"]["sources"].values():
             s["config"] = {}
+    exported_at = datetime.now().strftime("%Y-%m-%d %H:%M")
     payload["cloud_snapshot"] = {
         "is_static_cloud": True,
-        "exported_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "exported_at": exported_at,
     }
 
-    enc_doc = encrypt_payload_aes_gcm(payload, pw)
-    enc_path = os.path.join(DOCS_DATA_DIR, "dashboard.enc.json")
-    with open(enc_path, "w", encoding="utf-8") as fh:
-        json.dump(enc_doc, fh, ensure_ascii=False)
+    plain_path = os.path.join(DOCS_DATA_DIR, "dashboard.json")
+    with open(plain_path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False, separators=(",", ":"))
 
-    return {"ok": True, "path": enc_path, "exported_at": enc_doc["exported_at"]}
+    return {"ok": True, "path": plain_path, "exported_at": exported_at}
 
 
 def publish_to_github_pages(passcode: Optional[str] = None, repo: str = "kylex1027-create/pulse") -> Dict[str, Any]:
     res = export_static_site(passcode=passcode)
-    enc_path = res["path"]
+    plain_path = res["path"]
     gh_bin = "/Users/kylexu/.gemini/config/plugins/github/skills/github/scripts/gh"
     if not os.path.exists(gh_bin):
         gh_bin = shutil.which("gh") or ""
 
     if gh_bin:
         try:
-            with open(enc_path, "rb") as fh:
+            with open(plain_path, "rb") as fh:
                 b64_content = base64.b64encode(fh.read()).decode("ascii")
             sha_proc = subprocess.run(
-                [gh_bin, "api", f"repos/{repo}/contents/docs/data/dashboard.enc.json", "--jq", ".sha"],
+                [gh_bin, "api", f"repos/{repo}/contents/docs/data/dashboard.json", "--jq", ".sha"],
                 capture_output=True,
                 text=True,
                 timeout=15,
@@ -114,8 +114,8 @@ def publish_to_github_pages(passcode: Optional[str] = None, repo: str = "kylex10
             cur_sha = sha_proc.stdout.strip() if sha_proc.returncode == 0 else ""
             cmd = [
                 gh_bin, "api", "-X", "PUT",
-                f"repos/{repo}/contents/docs/data/dashboard.enc.json",
-                "-f", f"message=chore(snapshot): encrypted pulse sync {datetime.now().strftime('%Y-%m-%d %H:%M')}",
+                f"repos/{repo}/contents/docs/data/dashboard.json",
+                "-f", f"message=chore(snapshot): pulse sync {datetime.now().strftime('%Y-%m-%d %H:%M')}",
                 "-f", f"content={b64_content}",
                 "-f", "branch=main",
             ]
@@ -136,7 +136,7 @@ def publish_to_github_pages(passcode: Optional[str] = None, repo: str = "kylex10
         diff = subprocess.run(["git", "status", "--porcelain", "docs/"], cwd=BASE_DIR, capture_output=True, text=True)
         if not diff.stdout.strip():
             return {**res, "pushed": False, "reason": "no_changes"}
-        msg = f"chore(snapshot): encrypted pulse sync {datetime.now().strftime('%Y-%m-%d %H:%M')}"
+        msg = f"chore(snapshot): pulse sync {datetime.now().strftime('%Y-%m-%d %H:%M')}"
         subprocess.run(["git", "commit", "-m", msg], cwd=BASE_DIR, check=True, capture_output=True)
         push = subprocess.run(["git", "push", "origin", "main"], cwd=BASE_DIR, capture_output=True, text=True, timeout=35)
         return {**res, "pushed": push.returncode == 0}
