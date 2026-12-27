@@ -64,16 +64,17 @@ def export_static_site(passcode: Optional[str] = None) -> Dict[str, Any]:
     with open(os.path.join(DOCS_DIR, ".nojekyll"), "w", encoding="utf-8") as fh:
         fh.write("")
 
-    # Copy static assets into docs/ and rewrite absolute /static/ URLs to relative ./
+    ver = datetime.now().strftime("%Y%m%d%H%M%S")
+    # Copy static assets into docs/ and rewrite absolute /static/ URLs to relative ./ with cache-busting
     for fname in ("index.html", "styles.css", "app.js"):
         src = os.path.join(STATIC_DIR, fname)
         dst = os.path.join(DOCS_DIR, fname)
         with open(src, "r", encoding="utf-8") as fh:
             content = fh.read()
         if fname == "index.html":
-            content = content.replace('href="/static/styles.css"', 'href="./styles.css"')
-            content = content.replace('src="/static/app.js"', 'src="./app.js"')
-            content = content.replace('/static/ironman-logo.png', './ironman-logo.png')
+            content = content.replace('href="/static/styles.css"', f'href="./styles.css?v={ver}"')
+            content = content.replace('src="/static/app.js"', f'src="./app.js?v={ver}"')
+            content = content.replace('/static/ironman-logo.png', f'./ironman-logo.png?v={ver}')
         with open(dst, "w", encoding="utf-8") as fh:
             fh.write(content)
 
