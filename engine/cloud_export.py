@@ -73,8 +73,13 @@ def export_static_site(passcode: Optional[str] = None) -> Dict[str, Any]:
         if fname == "index.html":
             content = content.replace('href="/static/styles.css"', 'href="./styles.css"')
             content = content.replace('src="/static/app.js"', 'src="./app.js"')
+            content = content.replace('/static/ironman-logo.png', './ironman-logo.png')
         with open(dst, "w", encoding="utf-8") as fh:
             fh.write(content)
+
+    logo_src = os.path.join(STATIC_DIR, "ironman-logo.png")
+    if os.path.exists(logo_src):
+        shutil.copy2(logo_src, os.path.join(DOCS_DIR, "ironman-logo.png"))
 
     # Build sanitized dashboard payload (strip email/config/secret metadata)
     payload = build_dashboard_payload()
