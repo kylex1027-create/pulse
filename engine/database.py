@@ -168,6 +168,29 @@ def init_db() -> None:
                 sort_order INTEGER DEFAULT 0,
                 updated_at TEXT
             );
+
+            CREATE TABLE IF NOT EXISTS body_composition (
+                date TEXT PRIMARY KEY,
+                measured_at TEXT DEFAULT '',
+                weight_kg REAL NOT NULL,
+                body_score INTEGER,
+                bmi REAL,
+                body_fat_pct REAL,
+                skeletal_muscle_kg REAL,
+                visceral_fat REAL,
+                bmr_kcal INTEGER,
+                water_pct REAL,
+                protein_pct REAL,
+                bone_mass_kg REAL,
+                lean_mass_kg REAL,
+                smi REAL,
+                whr REAL,
+                body_age INTEGER,
+                seg_json TEXT DEFAULT '{}',
+                note TEXT DEFAULT '',
+                source TEXT DEFAULT 'huawei_scale',
+                updated_at TEXT
+            );
             """
         )
 

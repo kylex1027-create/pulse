@@ -337,6 +337,52 @@ class PulseRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(res)
                 return
 
+            if path == "/api/body-composition":
+                from engine.database import get_conn
+                now_iso = datetime.now().isoformat(timespec="seconds")
+                b_date = (body.get("date") or datetime.now().strftime("%Y-%m-%d")).strip()
+                weight = body.get("weight_kg")
+                if not weight:
+                    self._send_json({"ok": False, "error": "请填写体重 (kg)"}, 400)
+                    return
+                conn = get_conn()
+                with conn:
+                    conn.execute(
+                        """
+                        INSERT INTO body_composition
+                        (date, measured_at, weight_kg, body_score, bmi, body_fat_pct, skeletal_muscle_kg, visceral_fat, bmr_kcal, note, source, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual_scale', ?)
+                        ON CONFLICT(date) DO UPDATE SET
+                          weight_kg = excluded.weight_kg,
+                          body_score = COALESCE(excluded.body_score, body_score),
+                          bmi = COALESCE(excluded.bmi, bmi),
+                          body_fat_pct = COALESCE(excluded.body_fat_pct, body_fat_pct),
+                          skeletal_muscle_kg = COALESCE(excluded.skeletal_muscle_kg, skeletal_muscle_kg),
+                          visceral_fat = COALESCE(excluded.visceral_fat, visceral_fat),
+                          bmr_kcal = COALESCE(excluded.bmr_kcal, bmr_kcal),
+                          note = CASE WHEN excluded.note != '' THEN excluded.note ELSE note END,
+                          updated_at = excluded.updated_at
+                        """,
+                        (
+                            b_date,
+                            body.get("measured_at") or datetime.now().strftime("%Y-%m-%d %H:%M"),
+                            float(weight),
+                            int(body["body_score"]) if body.get("body_score") not in (None, "") else None,
+                            float(body["bmi"]) if body.get("bmi") not in (None, "") else None,
+                            float(body["body_fat_pct"]) if body.get("body_fat_pct") not in (None, "") else None,
+                            float(body["skeletal_muscle_kg"]) if body.get("skeletal_muscle_kg") not in (None, "") else None,
+                            float(body["visceral_fat"]) if body.get("visceral_fat") not in (None, "") else None,
+                            int(body["bmr_kcal"]) if body.get("bmr_kcal") not in (None, "") else None,
+                            (body.get("note") or "").strip(),
+                            now_iso,
+                        ),
+                    )
+                conn.close()
+                broadcast_sse("sync_update", {"source": "body_composition"})
+                trigger_cloud_publish_async()
+                self._send_json({"ok": True})
+                return
+
             if path == "/api/tech-focus":
                 from engine.database import get_conn
                 now_iso = datetime.now().isoformat(timespec="seconds")

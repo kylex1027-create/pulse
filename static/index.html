@@ -429,6 +429,54 @@
             </div>
           </div>
         </article>
+
+        <!-- Right 50% Bottom Card: Body Composition & Scale Trend Tracker -->
+        <article class="card roomy-injury-bottom">
+          <div class="card-head-between mb-10">
+            <div class="section-label">
+              <span class="dot dot-sky"></span>
+              <span>体脂秤与身体成分趋势</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <span id="bcTopPill" class="pill pill-green-soft">--</span>
+              <button id="btnToggleBcAdd" class="ghost-pill-btn" style="padding:4px 10px;font-size:11.5px">+ 记录称重</button>
+            </div>
+          </div>
+
+          <div id="bodyCompKpis" class="bc-kpi-grid"></div>
+
+          <div class="bc-chart-header">
+            <div id="bcMetricTabs" class="filter-pills">
+              <button class="filter-pill active" data-bc-metric="weight_kg" style="padding:2px 9px;font-size:11px">体重 (kg)</button>
+              <button class="filter-pill" data-bc-metric="body_fat_pct" style="padding:2px 9px;font-size:11px">体脂率 (%)</button>
+              <button class="filter-pill" data-bc-metric="skeletal_muscle_kg" style="padding:2px 9px;font-size:11px">骨骼肌 (kg)</button>
+              <button class="filter-pill" data-bc-metric="visceral_fat" style="padding:2px 9px;font-size:11px">内脏脂肪</button>
+            </div>
+            <span class="muted-meta" id="bcMeasuredMeta">--</span>
+          </div>
+
+          <div id="bodyCompChart" class="bc-chart-stage"></div>
+          <div id="bodyCompFoot" class="injury-half-foot mt-6"></div>
+
+          <!-- Inline Quick Scale Entry Drawer -->
+          <div id="bcAddDrawer" class="injury-drawer hidden">
+            <div class="injury-form-box">
+              <h4>录入新一次体脂秤数据</h4>
+              <div class="injury-inline-fields">
+                <label>日期 <input type="date" id="bcDate" /></label>
+                <label>体重 (kg) <input type="number" step="0.1" id="bcWeight" placeholder="70.9" /></label>
+                <label>体脂率 (%) <input type="number" step="0.1" id="bcFat" placeholder="18.3" /></label>
+                <label>骨骼肌 (kg) <input type="number" step="0.1" id="bcMuscle" placeholder="30.8" /></label>
+                <label>内脏脂肪 <input type="number" step="0.5" id="bcVisceral" placeholder="9.0" /></label>
+                <label>身体得分 <input type="number" id="bcScore" placeholder="90" /></label>
+              </div>
+              <div class="copy-row mt-6">
+                <input type="text" id="bcNote" placeholder="备注（如：晨起空腹称重）" />
+                <button id="btnSaveBcEntry" class="primary-btn" style="padding:6px 12px">保存记录</button>
+              </div>
+            </div>
+          </div>
+        </article>
       </div>
     </section>
 

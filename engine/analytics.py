@@ -223,6 +223,10 @@ def build_dashboard_payload() -> Dict[str, Any]:
         dict(r)
         for r in conn.execute("SELECT * FROM tech_focus_notes ORDER BY sort_order ASC, updated_at DESC").fetchall()
     ]
+    body_comp_rows = [
+        dict(r)
+        for r in conn.execute("SELECT * FROM body_composition ORDER BY date ASC").fetchall()
+    ]
     total_act_override = get_setting("total_activities_count", None)
     conn.close()
 
@@ -1075,6 +1079,55 @@ def build_dashboard_payload() -> Dict[str, Any]:
             }
         )
 
+    # Body composition & scale trend history
+    body_comp_history = []
+    for bc in body_comp_rows:
+        try:
+            seg = json.loads(bc.get("seg_json") or "{}")
+        except Exception:
+            seg = {}
+        body_comp_history.append(
+            {
+                "date": bc["date"],
+                "label": bc["date"][5:],
+                "measured_at": bc.get("measured_at") or bc["date"],
+                "weight_kg": bc.get("weight_kg"),
+                "body_score": bc.get("body_score"),
+                "bmi": bc.get("bmi"),
+                "body_fat_pct": bc.get("body_fat_pct"),
+                "skeletal_muscle_kg": bc.get("skeletal_muscle_kg"),
+                "visceral_fat": bc.get("visceral_fat"),
+                "bmr_kcal": bc.get("bmr_kcal"),
+                "water_pct": bc.get("water_pct"),
+                "protein_pct": bc.get("protein_pct"),
+                "bone_mass_kg": bc.get("bone_mass_kg"),
+                "lean_mass_kg": bc.get("lean_mass_kg"),
+                "smi": bc.get("smi"),
+                "whr": bc.get("whr"),
+                "body_age": bc.get("body_age"),
+                "seg": seg,
+                "note": bc.get("note") or "",
+            }
+        )
+    latest_bc = body_comp_history[-1] if body_comp_history else None
+    prev_bc = body_comp_history[-2] if len(body_comp_history) >= 2 else None
+    w_per_kg = (
+        round(float(cycling_ftp) / float(latest_bc["weight_kg"]), 2)
+        if (latest_bc and latest_bc.get("weight_kg") and cycling_ftp)
+        else None
+    )
+    body_comp_payload = {
+        "latest": latest_bc,
+        "history": body_comp_history[-30:],
+        "w_per_kg": w_per_kg,
+        "deltas": {
+            "weight_kg": round(latest_bc["weight_kg"] - prev_bc["weight_kg"], 1) if (latest_bc and prev_bc and latest_bc.get("weight_kg") and prev_bc.get("weight_kg")) else None,
+            "body_fat_pct": round(latest_bc["body_fat_pct"] - prev_bc["body_fat_pct"], 1) if (latest_bc and prev_bc and latest_bc.get("body_fat_pct") and prev_bc.get("body_fat_pct")) else None,
+            "skeletal_muscle_kg": round(latest_bc["skeletal_muscle_kg"] - prev_bc["skeletal_muscle_kg"], 1) if (latest_bc and prev_bc and latest_bc.get("skeletal_muscle_kg") and prev_bc.get("skeletal_muscle_kg")) else None,
+            "visceral_fat": round(latest_bc["visceral_fat"] - prev_bc["visceral_fat"], 1) if (latest_bc and prev_bc and latest_bc.get("visceral_fat") and prev_bc.get("visceral_fat")) else None,
+        },
+    }
+
     return {
         "meta": {
             "athlete_name": athlete_name,
@@ -1087,6 +1140,7 @@ def build_dashboard_payload() -> Dict[str, Any]:
             "profile": profile,
         },
         "overview": {
+            "body_composition": body_comp_payload,
             "daily_brief": daily_brief,
             "tech_focus": tech_focus_list,
             "injury_tracker": injury_tracker,

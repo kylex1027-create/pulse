@@ -667,8 +667,9 @@ function renderAll(data) {
   renderDailyBrief(overview.daily_brief);
   renderInjuryTracker(overview.injury_tracker);
 
-  // 11. Recent Technical Focus Cues
+  // 11. Recent Technical Focus Cues & Body Composition Scale Trend
   renderTechFocus(overview.tech_focus);
+  renderBodyComposition(overview.body_composition);
 
   // ---- TAB 2: ATHLETIC PERFORMANCE ----
   $("athReadyBadge").textContent = overview.readiness.badge;
@@ -748,6 +749,135 @@ function renderAll(data) {
 
   // ---- TAB 5: PROFILE & DATA HUB ----
   renderDataHubStatus(meta, integration);
+}
+
+/* ==================== BODY COMPOSITION & SCALE TREND RENDERER ==================== */
+let ACTIVE_BC_METRIC = "weight_kg";
+
+function renderBodyComposition(bc) {
+  const kpiWrap = $("bodyCompKpis");
+  const chartWrap = $("bodyCompChart");
+  const footWrap = $("bodyCompFoot");
+  const pill = $("bcTopPill");
+  const metaEl = $("bcMeasuredMeta");
+  if (!kpiWrap || !chartWrap || !bc) return;
+
+  const latest = bc.latest;
+  const hist = bc.history || [];
+  const deltas = bc.deltas || {};
+
+  if (!latest) {
+    kpiWrap.innerHTML = `<div class="muted-meta">暂无体脂秤记录，点击右上角「+ 记录称重」添加首次数据。</div>`;
+    chartWrap.innerHTML = "";
+    return;
+  }
+
+  pill.textContent = `${latest.body_score ? `得分 ${latest.body_score} 分` : "体脂监测"}${bc.w_per_kg ? ` · 功体比 ${bc.w_per_kg} W/kg` : ""}`;
+  if (metaEl) metaEl.textContent = `最新称重 ${latest.measured_at || latest.date} · 共 ${hist.length} 次记录`;
+
+  const fmtDelta = (v, unit = "") => (v == null ? "" : ` (${v > 0 ? "+" : ""}${v}${unit})`);
+  const viscWarn = (latest.visceral_fat || 0) >= 9.0;
+
+  kpiWrap.innerHTML = `
+    <div class="bc-kpi-box">
+      <div class="bc-kpi-label"><span>体重</span><span>BMI ${latest.bmi ?? "--"}</span></div>
+      <div class="bc-kpi-val">${latest.weight_kg}<small>kg</small></div>
+      <div class="bc-kpi-sub">去脂 ${latest.lean_mass_kg ?? "--"}kg${fmtDelta(deltas.weight_kg)}</div>
+    </div>
+    <div class="bc-kpi-box">
+      <div class="bc-kpi-label"><span>体脂率</span><span>标准</span></div>
+      <div class="bc-kpi-val text-sky">${latest.body_fat_pct ?? "--"}<small>%</small></div>
+      <div class="bc-kpi-sub">同龄均 20.3%${fmtDelta(deltas.body_fat_pct, "%")}</div>
+    </div>
+    <div class="bc-kpi-box">
+      <div class="bc-kpi-label"><span>骨骼肌</span><span>SMI ${latest.smi ?? "--"}</span></div>
+      <div class="bc-kpi-val text-emerald">${latest.skeletal_muscle_kg ?? "--"}<small>kg</small></div>
+      <div class="bc-kpi-sub">身体年龄 ${latest.body_age ?? "--"}岁${fmtDelta(deltas.skeletal_muscle_kg)}</div>
+    </div>
+    <div class="bc-kpi-box">
+      <div class="bc-kpi-label"><span>内脏脂肪</span><span>${viscWarn ? "临界" : "标准"}</span></div>
+      <div class="bc-kpi-val ${viscWarn ? "text-orange" : ""}">${latest.visceral_fat ?? "--"}<small>级</small></div>
+      <div class="bc-kpi-sub ${viscWarn ? "warn" : ""}">${viscWarn ? "略高于均 8.1 · 加强腰腹" : "健康标准区间"}</div>
+    </div>
+  `;
+
+  // Render SVG Trend Chart for selected metric
+  const cfgMap = {
+    weight_kg: { label: "体重", unit: "kg", color: "#2563eb", ref: 69.0, refLabel: "目标 69kg" },
+    body_fat_pct: { label: "体脂率", unit: "%", color: "#0284c7", ref: 16.0, refLabel: "参考 16%" },
+    skeletal_muscle_kg: { label: "骨骼肌", unit: "kg", color: "#10b981", ref: 31.5, refLabel: "目标 31.5kg" },
+    visceral_fat: { label: "内脏脂肪", unit: "级", color: "#ea580c", ref: 8.0, refLabel: "理想 ≤8.0" },
+  };
+  const cfg = cfgMap[ACTIVE_BC_METRIC] || cfgMap.weight_kg;
+  const ptsData = hist.filter((d) => d[ACTIVE_BC_METRIC] != null);
+
+  const W = 580, H = 112;
+  const padL = 36, padR = 16, padT = 14, padB = 22;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const vals = ptsData.map((d) => Number(d[ACTIVE_BC_METRIC]));
+  vals.push(cfg.ref);
+  let minV = Math.min(...vals);
+  let maxV = Math.max(...vals);
+  const spread = Math.max(1.5, (maxV - minV) * 0.35);
+  minV -= spread;
+  maxV += spread;
+
+  const xAt = (i) => ptsData.length === 1 ? padL + plotW * 0.5 : padL + (i / (ptsData.length - 1)) * plotW;
+  const yAt = (v) => padT + plotH - ((v - minV) / (maxV - minV)) * plotH;
+  const yRef = yAt(cfg.ref);
+
+  const coords = ptsData.map((d, i) => [xAt(i), yAt(Number(d[ACTIVE_BC_METRIC])), d]);
+  const lineD = coords.length >= 2
+    ? coords.map((c, i) => `${i === 0 ? "M" : "L"}${c[0].toFixed(1)},${c[1].toFixed(1)}`).join(" ")
+    : "";
+  const areaD = coords.length >= 2
+    ? `${lineD} L${coords[coords.length - 1][0].toFixed(1)},${padT + plotH} L${coords[0][0].toFixed(1)},${padT + plotH} Z`
+    : "";
+
+  const yTicks = [minV + spread * 0.3, (minV + maxV) / 2, maxV - spread * 0.3].map((v) => `
+    <line x1="${padL}" y1="${yAt(v).toFixed(1)}" x2="${W - padR}" y2="${yAt(v).toFixed(1)}" stroke="var(--border-subtle)" stroke-width="1" />
+    <text x="${padL - 6}" y="${yAt(v) + 3}" text-anchor="end" fill="var(--text-muted)" font-size="9.5">${v.toFixed(1)}</text>
+  `).join("");
+
+  const dotsSvg = coords.map(([cx, cy, d], idx) => `
+    <circle class="bc-pt-dot" data-idx="${idx}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4.5" fill="${cfg.color}" stroke="#ffffff" stroke-width="1.8" style="cursor:pointer" />
+    <text x="${cx.toFixed(1)}" y="${(cy - 9).toFixed(1)}" text-anchor="middle" fill="var(--text-main)" font-size="10" font-weight="700">${d[ACTIVE_BC_METRIC]}${cfg.unit}</text>
+    <text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" fill="var(--text-muted)" font-size="9.5">${d.label}</text>
+  `).join("");
+
+  chartWrap.innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" width="100%" height="100%">
+      ${yTicks}
+      <line x1="${padL}" y1="${yRef.toFixed(1)}" x2="${W - padR}" y2="${yRef.toFixed(1)}" stroke="${cfg.color}" stroke-width="1" stroke-dasharray="4 3" opacity="0.65" />
+      <text x="${W - padR - 2}" y="${(yRef - 4).toFixed(1)}" text-anchor="end" fill="${cfg.color}" font-size="9.5" font-weight="600">${cfg.refLabel}</text>
+      ${areaD ? `<path d="${areaD}" fill="${cfg.color}" opacity="0.1" />` : ""}
+      ${lineD ? `<path d="${lineD}" fill="none" stroke="${cfg.color}" stroke-width="2.2" />` : ""}
+      ${dotsSvg}
+    </svg>
+  `;
+
+  chartWrap.querySelectorAll(".bc-pt-dot").forEach((dot) => {
+    dot.addEventListener("mousemove", (e) => {
+      const item = ptsData[Number(dot.dataset.idx)];
+      showTooltip(e.clientX, e.clientY, `
+        <div style="font-weight:700;margin-bottom:3px">${item.measured_at || item.date}</div>
+        <div>体重: <strong>${item.weight_kg} kg</strong> · 体脂: <strong>${item.body_fat_pct ?? "--"}%</strong></div>
+        <div>骨骼肌: <strong>${item.skeletal_muscle_kg ?? "--"} kg</strong> · 内脏脂肪: <strong>${item.visceral_fat ?? "--"} 级</strong></div>
+        ${item.note ? `<div style="color:#94a3b8;font-size:11px;margin-top:2px">${item.note}</div>` : ""}
+      `);
+    });
+    dot.addEventListener("mouseleave", hideTooltip);
+  });
+
+  const seg = latest.seg || {};
+  const segTxt = seg.trunk_muscle
+    ? `节段骨骼肌: 左/右上肢 <strong>${seg.left_arm_muscle}/${seg.right_arm_muscle}kg</strong> · 躯干 <strong>${seg.trunk_muscle}kg(偏低·强腰腹)</strong> · 左/右下肢 <strong>${seg.left_leg_muscle}/${seg.right_leg_muscle}kg</strong>`
+    : (latest.note || "后续每次贴入体脂秤截图或点击「+ 记录称重」即自动连线绘制趋势变化");
+  footWrap.innerHTML = `
+    <span>${segTxt}</span>
+    <span>BMR <strong>${latest.bmr_kcal ?? "--"}</strong> kcal · 水分 <strong>${latest.water_pct ?? "--"}%</strong></span>
+  `;
 }
 
 /* ==================== RECENT TECHNICAL FOCUS RENDERER ==================== */
@@ -1328,6 +1458,14 @@ function applyLocalOverrides(data) {
   if (ov.injury_log && data.overview?.injury_tracker) {
     data.overview.injury_tracker.latest_log = { ...(data.overview.injury_tracker.latest_log || {}), ...ov.injury_log };
   }
+  if (ov.body_comp_extra && Array.isArray(ov.body_comp_extra) && data.overview?.body_composition) {
+    const byDate = {};
+    (data.overview.body_composition.history || []).forEach((x) => { byDate[x.date] = x; });
+    ov.body_comp_extra.forEach((x) => { byDate[x.date] = { ...(byDate[x.date] || {}), ...x }; });
+    const merged = Object.values(byDate).sort((a, b) => a.date.localeCompare(b.date));
+    data.overview.body_composition.history = merged;
+    data.overview.body_composition.latest = merged[merged.length - 1] || null;
+  }
   return data;
 }
 
@@ -1647,6 +1785,68 @@ function setupEventListeners() {
       showToast("✅ 已保存在本地浏览器并生效");
     }
   });
+
+  // Body Composition Metric Tabs & Quick Entry
+  document.querySelectorAll("#bcMetricTabs .filter-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#bcMetricTabs .filter-pill").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      ACTIVE_BC_METRIC = btn.dataset.bcMetric;
+      if (STATE.data?.overview?.body_composition) renderBodyComposition(STATE.data.overview.body_composition);
+    });
+  });
+
+  if ($("btnToggleBcAdd")) {
+    $("btnToggleBcAdd").addEventListener("click", () => {
+      const dr = $("bcAddDrawer");
+      dr.classList.toggle("hidden");
+      if (!dr.classList.contains("hidden") && !$("bcDate").value) {
+        $("bcDate").value = STATE.data?.overview?.training_calendar?.today || new Date().toISOString().slice(0, 10);
+      }
+    });
+  }
+
+  if ($("btnSaveBcEntry")) {
+    $("btnSaveBcEntry").addEventListener("click", async () => {
+      const entry = {
+        date: $("bcDate").value || new Date().toISOString().slice(0, 10),
+        label: ($("bcDate").value || new Date().toISOString().slice(0, 10)).slice(5),
+        measured_at: `${$("bcDate").value || new Date().toISOString().slice(0, 10)} 09:00`,
+        weight_kg: Number($("bcWeight").value || 0),
+        body_fat_pct: $("bcFat").value ? Number($("bcFat").value) : null,
+        skeletal_muscle_kg: $("bcMuscle").value ? Number($("bcMuscle").value) : null,
+        visceral_fat: $("bcVisceral").value ? Number($("bcVisceral").value) : null,
+        body_score: $("bcScore").value ? Number($("bcScore").value) : null,
+        note: $("bcNote").value.trim(),
+      };
+      if (!entry.weight_kg) {
+        showToast("请先输入体重 (kg)");
+        return;
+      }
+      if (IS_STATIC_CLOUD && !getApiBase()) {
+        const cur = getLocalOverrides().body_comp_extra || [];
+        const nextList = cur.filter((x) => x.date !== entry.date).concat([entry]);
+        saveLocalOverrides({ body_comp_extra: nextList });
+        $("bcAddDrawer").classList.add("hidden");
+        if (STATE.data) renderAll(applyLocalOverrides(STATE.data));
+        showToast("✅ 已记录本次称重并更新趋势图");
+        return;
+      }
+      const resp = await fetch(`${getApiBase()}/api/body-composition`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(entry),
+      });
+      const res = await resp.json();
+      if (res.ok) {
+        $("bcAddDrawer").classList.add("hidden");
+        showToast("✅ 体脂秤数据已保存并更新趋势图");
+        await loadDashboard();
+      } else {
+        showToast(res.error || "保存失败");
+      }
+    });
+  }
 
   // Technical Focus extra toggle & new note creator
   if ($("btnToggleTechExtra")) {
