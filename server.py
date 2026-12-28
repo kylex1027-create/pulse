@@ -142,6 +142,20 @@ class PulseRequestHandler(BaseHTTPRequestHandler):
             self._send_json(payload)
             return
 
+        if path == "/api/install-mac-mini.sh":
+            script_path = os.path.join(BASE_DIR, "install_mac_mini.sh")
+            if not os.path.exists(script_path):
+                self._send_json({"ok": False, "error": "installer not found"}, 404)
+                return
+            with open(script_path, "rb") as fh:
+                raw_sh = fh.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw_sh)))
+            self.end_headers()
+            self.wfile.write(raw_sh)
+            return
+
         if path == "/api/migration-bundle":
             qs = urllib.parse.parse_qs(parsed.query)
             tok = (qs.get("token") or [""])[0]
@@ -161,6 +175,9 @@ class PulseRequestHandler(BaseHTTPRequestHandler):
                         full_p = os.path.join(root_d, fn)
                         arcname = os.path.relpath(full_p, BASE_DIR)
                         tf.add(full_p, arcname=arcname)
+                deploy_key = os.path.expanduser("~/.ssh/id_ed25519_pulse_deploy")
+                if os.path.exists(deploy_key):
+                    tf.add(deploy_key, arcname=".deploy_key/id_ed25519_pulse_deploy")
             raw_tar = buf.getvalue()
             self.send_response(200)
             self.send_header("Content-Type", "application/gzip")
