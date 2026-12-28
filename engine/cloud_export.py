@@ -102,11 +102,48 @@ def export_static_site(passcode: Optional[str] = None) -> Dict[str, Any]:
 
 def publish_to_github_pages(passcode: Optional[str] = None, repo: str = "kylex1027-create/pulse") -> Dict[str, Any]:
     res = export_static_site(passcode=passcode)
+    git_dir = os.path.join(BASE_DIR, ".git")
+    deploy_key = os.path.expanduser("~/.ssh/id_ed25519_pulse_deploy")
+
+    if os.path.isdir(git_dir):
+        try:
+            env = os.environ.copy()
+            if os.path.exists(deploy_key):
+                env["GIT_SSH_COMMAND"] = (
+                    f"ssh -i {deploy_key} -p 443 -o IdentitiesOnly=yes "
+                    "-o StrictHostKeyChecking=accept-new -o ConnectTimeout=12"
+                )
+            subprocess.run(["git", "add", "docs/"], cwd=BASE_DIR, env=env, check=True, capture_output=True)
+            diff = subprocess.run(
+                ["git", "status", "--porcelain", "docs/"],
+                cwd=BASE_DIR,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            if diff.stdout.strip():
+                msg = f"chore(snapshot): pulse sync {datetime.now().strftime('%Y-%m-%d %H:%M')}"
+                subprocess.run(["git", "commit", "-m", msg], cwd=BASE_DIR, env=env, check=True, capture_output=True)
+            push = subprocess.run(
+                ["git", "push", "origin", "main"],
+                cwd=BASE_DIR,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=35,
+            )
+            if push.returncode == 0:
+                print(f"[PULSE CLOUD] pushed docs/ to origin/main at {res['exported_at']}", flush=True)
+                return {**res, "pushed": True, "via": "git_ssh"}
+            print(f"[PULSE CLOUD] git push failed ({push.returncode}): {push.stderr.strip()}", flush=True)
+        except Exception as exc:
+            print(f"[PULSE CLOUD] git push error: {exc}", flush=True)
+
+    # Fallback: gh API (works when invoked inside Antigravity plugin shell)
     plain_path = res["path"]
     gh_bin = "/Users/kylexu/.gemini/config/plugins/github/skills/github/scripts/gh"
     if not os.path.exists(gh_bin):
         gh_bin = shutil.which("gh") or ""
-
     if gh_bin:
         try:
             with open(plain_path, "rb") as fh:
@@ -133,18 +170,4 @@ def publish_to_github_pages(passcode: Optional[str] = None, repo: str = "kylex10
         except Exception:
             pass
 
-    git_dir = os.path.join(BASE_DIR, ".git")
-    if not os.path.isdir(git_dir):
-        return {**res, "pushed": False, "reason": "git_not_initialized"}
-
-    try:
-        subprocess.run(["git", "add", "docs/"], cwd=BASE_DIR, check=True, capture_output=True)
-        diff = subprocess.run(["git", "status", "--porcelain", "docs/"], cwd=BASE_DIR, capture_output=True, text=True)
-        if not diff.stdout.strip():
-            return {**res, "pushed": False, "reason": "no_changes"}
-        msg = f"chore(snapshot): pulse sync {datetime.now().strftime('%Y-%m-%d %H:%M')}"
-        subprocess.run(["git", "commit", "-m", msg], cwd=BASE_DIR, check=True, capture_output=True)
-        push = subprocess.run(["git", "push", "origin", "main"], cwd=BASE_DIR, capture_output=True, text=True, timeout=35)
-        return {**res, "pushed": push.returncode == 0}
-    except Exception as exc:
-        return {**res, "pushed": False, "error": str(exc)}
+    return {**res, "pushed": False}
