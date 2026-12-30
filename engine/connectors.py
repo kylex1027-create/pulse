@@ -2030,8 +2030,9 @@ class FeishuReportConnector:
 
             headers = {"Authorization": f"Bearer {tr['tenant_access_token']}"}
 
-            # 1) Pull recent IM messages from default P2P chat to locate latest Daily & Weekly cards
-            latest_daily_card = None
+            # 1) Pull recent IM messages from default P2P chat to locate recent Daily & Weekly cards
+            daily_cards_raw: List[Tuple[str, str, str, Optional[str]]] = []
+            seen_daily_dates = set()
             weekly_cards_by_key: Dict[str, Dict[str, Any]] = {}
             if cid:
                 mr = sess.get(
@@ -2063,10 +2064,14 @@ class FeishuReportConnector:
                         if ts_ms
                         else datetime.now().strftime("%Y-%m-%d %H:%M")
                     )
-                    if "健康日报" in c_title and latest_daily_card is None:
-                        latest_daily_card = (c_title, c_txt, pushed_str, c_url)
-                        if c_url and "docx/" in c_url:
-                            daily_doc_id = c_url.split("docx/")[1].split("?")[0].strip("/")
+                    if "健康日报" in c_title:
+                        dm = re.search(r"(20\d\d-\d\d-\d\d)", c_title)
+                        d_key = dm.group(1) if dm else pushed_str[:10]
+                        if d_key not in seen_daily_dates and len(daily_cards_raw) < 7:
+                            seen_daily_dates.add(d_key)
+                            daily_cards_raw.append((c_title, c_txt, pushed_str, c_url))
+                            if len(daily_cards_raw) == 1 and c_url and "docx/" in c_url:
+                                daily_doc_id = c_url.split("docx/")[1].split("?")[0].strip("/")
                     elif "训练周报" in c_title:
                         wm = re.search(r"(20\d\d-W\d+)", c_title)
                         if wm and wm.group(1) not in weekly_cards_by_key:
@@ -2113,15 +2118,28 @@ class FeishuReportConnector:
             daily_doc_url = f"https://feishu.cn/docx/{daily_doc_id}"
             weekly_doc_url = f"https://feishu.cn/docx/{weekly_doc_id}"
 
-            daily_parsed = None
-            if latest_daily_card:
-                daily_parsed = FeishuReportConnector._parse_daily_report(
-                    latest_daily_card[0],
-                    latest_daily_card[1],
-                    latest_daily_card[2],
-                    latest_daily_card[3] or daily_doc_url,
-                    daily_doc_raw,
+            daily_list: List[Dict[str, Any]] = []
+            for idx_dc, dc in enumerate(daily_cards_raw):
+                # Slice matching date block from daily_doc_raw so each archived day gets its own 6-dim table
+                m_dt = re.search(r"(20\d\d-\d\d-\d\d)", dc[0])
+                d_iso = m_dt.group(1) if m_dt else ""
+                doc_slice = ""
+                if daily_doc_raw and d_iso:
+                    pos = daily_doc_raw.find(f"健康日报 · {d_iso}")
+                    if pos >= 0:
+                        doc_slice = daily_doc_raw[pos : pos + 5000]
+                elif idx_dc == 0:
+                    doc_slice = daily_doc_raw[:5000]
+                daily_list.append(
+                    FeishuReportConnector._parse_daily_report(
+                        dc[0],
+                        dc[1],
+                        dc[2],
+                        dc[3] or daily_doc_url,
+                        doc_slice,
+                    )
                 )
+            daily_parsed = daily_list[0] if daily_list else None
 
             weekly_list = FeishuReportConnector._parse_weekly_doc_blocks(
                 weekly_doc_raw, weekly_doc_url, weekly_cards_by_key
@@ -2130,6 +2148,7 @@ class FeishuReportConnector:
             now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
             saved_bundle = {
                 "daily": daily_parsed,
+                "daily_list": daily_list,
                 "weekly_list": weekly_list,
                 "synced_at": now_str,
             }

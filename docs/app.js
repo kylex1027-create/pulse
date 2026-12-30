@@ -663,9 +663,6 @@ function renderAll(data) {
   // 9. Weekly Training Calendar (Garmin Calendar + Completed)
   renderWeeklyCalendar(overview.training_calendar);
 
-  // 9.5 Feishu Bot Garmin Daily Health Report Digest (Near Top of Overview)
-  renderFeishuDaily(overview.feishu_daily);
-
   // 10. Daily Sleep, Body Status & Intensity Advice + Half-Size Bilateral Knee Tracker
   renderDailyBrief(overview.daily_brief);
   renderInjuryTracker(overview.injury_tracker);
@@ -758,6 +755,7 @@ function renderAll(data) {
   renderActivitiesTable();
 
   // ---- TAB 5: PROFILE & DATA HUB ----
+  renderFeishuDailyArchive(data.feishu_daily_archive);
   renderFeishuWeekly(data.feishu_weekly);
   renderDataHubStatus(meta, integration);
 }
@@ -771,19 +769,34 @@ function escapeHtml(s) {
     .replace(/"/g, "&quot;");
 }
 
-function renderFeishuDaily(daily) {
+let ACTIVE_FEISHU_DAILY_DATE = "";
+
+function renderFeishuDailyArchive(dailyBundle) {
   const wrap = $("feishuDailySection");
   if (!wrap) return;
-  if (!daily || !daily.date) {
+  const reports = dailyBundle?.reports || [];
+  if (!reports.length) {
     wrap.classList.add("hidden");
     return;
   }
+  if (!ACTIVE_FEISHU_DAILY_DATE || !reports.some((r) => r.date === ACTIVE_FEISHU_DAILY_DATE)) {
+    ACTIVE_FEISHU_DAILY_DATE = reports[0].date;
+  }
+  const daily = reports.find((r) => r.date === ACTIVE_FEISHU_DAILY_DATE) || reports[0];
+
   wrap.classList.remove("hidden", "level-green", "level-amber", "level-red");
   const lvl = daily.verdict_level || "green";
   wrap.classList.add(`level-${lvl}`);
 
   const pillCls = lvl === "green" ? "pill-green-soft" : (lvl === "red" ? "pill-red-soft" : "pill-amber-soft");
   const scoreTxt = daily.recovery_score != null ? `恢复评分 ${daily.recovery_score}/100` : "佳明日报";
+
+  const dateTabsHtml = reports.map((r) => `
+    <button class="filter-pill ${r.date === daily.date ? "active" : ""}" data-fs-day="${escapeHtml(r.date)}" style="padding:3px 10px;font-size:11.5px">
+      ${escapeHtml(r.date.slice(5))}${r.weekday ? ` ${escapeHtml(r.weekday)}` : ""}
+    </button>
+  `).join("");
+
   const dimsHtml = (daily.score_dims || []).length
     ? `<div class="fs-dims-grid">${daily.score_dims.map((d) => `
         <div class="fs-dim-chip" title="${escapeHtml(d.note)}">
@@ -809,14 +822,14 @@ function renderFeishuDaily(daily) {
       <div class="fs-head-left">
         <div class="section-label">
           <span class="dot ${lvl === "green" ? "dot-green" : (lvl === "red" ? "dot-orange" : "dot-sky")}"></span>
-          <span>飞书佳明日报 · 核心归纳</span>
+          <span>飞书佳明健康日报 · 每日归档</span>
         </div>
-        <span class="pill pill-blue-soft">${escapeHtml(daily.date)}${daily.weekday ? ` · ${escapeHtml(daily.weekday)}` : ""}</span>
+        <div class="filter-pills">${dateTabsHtml}</div>
         <span class="pill ${pillCls}">${escapeHtml(scoreTxt)} · ${escapeHtml(daily.verdict_text || "")}</span>
       </div>
       <div class="fs-head-right">
-        ${daily.pushed_at ? `<span class="muted-meta">机器人推送 ${escapeHtml(daily.pushed_at.slice(5))}</span>` : ""}
-        ${daily.doc_url ? `<a class="fs-doc-link" href="${escapeHtml(daily.doc_url)}" target="_blank" rel="noopener">飞书完整日报 ↗</a>` : ""}
+        ${daily.pushed_at ? `<span class="muted-meta">推送于 ${escapeHtml(daily.pushed_at.slice(5))}</span>` : ""}
+        ${daily.doc_url ? `<a class="fs-doc-link" href="${escapeHtml(daily.doc_url)}" target="_blank" rel="noopener">飞书日报沉淀文档 ↗</a>` : ""}
       </div>
     </div>
 
@@ -837,12 +850,19 @@ function renderFeishuDaily(daily) {
       </div>
       <div class="fs-panel-box">
         <div class="fs-panel-title">
-          <span>💡 今日行动清单与 P2 护膝要求</span>
+          <span>💡 当日行动清单与 P2 护膝要求</span>
         </div>
         ${actionsHtml}
       </div>
     </div>
   `;
+
+  wrap.querySelectorAll("[data-fs-day]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      ACTIVE_FEISHU_DAILY_DATE = btn.dataset.fsDay;
+      renderFeishuDailyArchive(dailyBundle);
+    });
+  });
 }
 
 let ACTIVE_FEISHU_WEEK = "";
@@ -1275,6 +1295,31 @@ function renderDailyBrief(brief) {
   pill.className = `pill ${pCls}`;
   pill.textContent = brief.intensity_tag || "训练建议";
 
+  // Build decomposed Feishu Daily Report supplement for Left Card (Training & Body Status)
+  const fb = brief.feishu_body;
+  let fbHtml = "";
+  if (fb) {
+    const fbScoreBadge = fb.recovery_score != null
+      ? `<span class="pill ${fb.verdict_level === "green" ? "pill-green-soft" : (fb.verdict_level === "red" ? "pill-red-soft" : "pill-amber-soft")}" style="font-size:11px;padding:2px 8px">佳明日报恢复评分 ${fb.recovery_score}/100 · ${escapeHtml(fb.verdict_text || "")}</span>`
+      : "";
+    const fbDims = (fb.dims || []).map((d) =>
+      `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:7px;background:var(--bg-card);border:1px solid var(--border-subtle);font-size:11px"><strong>${escapeHtml(d.name)}</strong> <span style="color:#0284c7;font-weight:700">${escapeHtml(d.score)}</span></span>`
+    ).join("");
+    const fbIns = (fb.insights || []).map((x) => `<div style="font-size:12px;line-height:1.55;color:var(--text-secondary);margin-top:4px">• ${escapeHtml(x)}</div>`).join("");
+    const fbActs = (fb.actions || []).map((x, idx) => `<div style="font-size:12px;line-height:1.55;color:var(--text-secondary);margin-top:3px">${idx + 1}. ${escapeHtml(x)}</div>`).join("");
+    fbHtml = `
+      <div style="margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--bg-subcard);border:1px solid var(--border-subtle)">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+          ${fbScoreBadge}
+          ${fb.load_note ? `<span class="muted-meta" style="font-size:11px">${escapeHtml(fb.load_note)}</span>` : ""}
+        </div>
+        ${fbDims ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px">${fbDims}</div>` : ""}
+        ${fbIns}
+        ${fbActs ? `<div style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--border-subtle)"><strong style="font-size:12px;color:var(--text-main)">今日执行与 P2 康复要点：</strong>${fbActs}</div>` : ""}
+      </div>
+    `;
+  }
+
   if (brief.mode === "completed_review" && (brief.completed_reviews || []).length > 0) {
     const itemsHtml = brief.completed_reviews.map((r, i) => `
       <div class="completed-review-item">
@@ -1292,6 +1337,7 @@ function renderDailyBrief(brief) {
       <div class="brief-advice-box lvl-${brief.intensity_level || "green"}">
         <strong>综合点评与晚间恢复：</strong>${brief.intensity_advice}
       </div>
+      ${fbHtml}
     `;
   } else {
     box.innerHTML = `
@@ -1299,6 +1345,7 @@ function renderDailyBrief(brief) {
       <div class="brief-advice-box lvl-${brief.intensity_level || "amber"}">
         <strong>今日训练强度建议：</strong>${brief.intensity_advice}
       </div>
+      ${fbHtml}
     `;
   }
 
@@ -1311,11 +1358,29 @@ function renderDailyBrief(brief) {
     slpPill.className = `pill ${sCls}`;
     slpPill.textContent = brief.sleep_tag || "睡眠评估";
 
+    const fs = brief.feishu_sleep;
+    let fsSlpHtml = "";
+    if (fs && ((fs.dims || []).length || (fs.insights || []).length || (fs.actions || []).length)) {
+      const fsDims = (fs.dims || []).map((d) =>
+        `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:7px;background:var(--bg-card);border:1px solid var(--border-subtle);font-size:11px"><strong>${escapeHtml(d.name)}</strong> <span style="color:#4f46e5;font-weight:700">${escapeHtml(d.score)}</span> <span class="muted-meta">(${escapeHtml(d.note)})</span></span>`
+      ).join("");
+      const fsIns = (fs.insights || []).map((x) => `<div style="font-size:12px;line-height:1.55;color:var(--text-secondary);margin-top:4px">• ${escapeHtml(x)}</div>`).join("");
+      const fsActs = (fs.actions || []).map((x) => `<div style="font-size:12px;line-height:1.55;color:var(--text-main);font-weight:600;margin-top:5px">🌙 ${escapeHtml(x)}</div>`).join("");
+      fsSlpHtml = `
+        <div style="margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--bg-subcard);border:1px solid var(--border-subtle)">
+          ${fsDims ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:5px">${fsDims}</div>` : ""}
+          ${fsIns}
+          ${fsActs}
+        </div>
+      `;
+    }
+
     slpBox.innerHTML = `
       <div class="brief-line"><strong>睡眠时长与效率：</strong>${brief.sleep_headline || ""}<br/><strong>分期结构质量：</strong>${brief.sleep_stage_note || ""}</div>
       <div class="brief-advice-box lvl-indigo">
         <strong>夜间自主神经指标：</strong>${brief.sleep_autonomic_note || ""}
       </div>
+      ${fsSlpHtml}
     `;
   }
 }
