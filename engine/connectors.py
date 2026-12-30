@@ -1653,9 +1653,521 @@ class ICloudHealthConnector:
                 pass
 
 
+class FeishuReportConnector:
+    """
+    Pulls & parses Garmin Daily Health Reports (佳明健康日报) and Weekly Training Reports (铁三训练周报)
+    pushed by the Feishu Bot (IM interactive cards + fixed rolling Feishu Docx archives).
+    """
+
+    TOKEN_URL = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal"
+    MSG_URL = "https://open.feishu.cn/open-apis/im/v1/messages"
+    DOC_RAW_URL = "https://open.feishu.cn/open-apis/docx/v1/documents/{doc_id}/raw_content"
+    BRIDGE_CFG_PATH = os.path.expanduser("~/feishu-bridge/config.json")
+
+    @staticmethod
+    def _load_credentials() -> Dict[str, str]:
+        info = get_source_info("feishu")
+        cfg = dict(info.get("config") or {})
+        if os.path.exists(FeishuReportConnector.BRIDGE_CFG_PATH):
+            try:
+                with open(FeishuReportConnector.BRIDGE_CFG_PATH, "r", encoding="utf-8") as fh:
+                    bcfg = json.load(fh) or {}
+                if not cfg.get("app_id") and bcfg.get("appId"):
+                    cfg["app_id"] = bcfg["appId"]
+                if not cfg.get("app_secret") and bcfg.get("appSecret"):
+                    cfg["app_secret"] = bcfg["appSecret"]
+                if not cfg.get("chat_id") and bcfg.get("defaultChatId"):
+                    cfg["chat_id"] = bcfg["defaultChatId"]
+            except Exception:
+                pass
+        cfg.setdefault("daily_doc_id", "VAIpdbv7ko2uPlxEXK3cyQkonyx")
+        cfg.setdefault("weekly_doc_id", "Y56odH0G2om3RexfSMecOc59nbe")
+        return cfg
+
+    @staticmethod
+    def _flatten_card_elements(card_obj: Dict[str, Any]) -> Tuple[str, Optional[str]]:
+        lines: List[str] = []
+        doc_url: Optional[str] = None
+        for block in card_obj.get("elements") or []:
+            if isinstance(block, list):
+                seg_txts = []
+                for el in block:
+                    if not isinstance(el, dict):
+                        continue
+                    if el.get("tag") == "text":
+                        seg_txts.append(el.get("text") or "")
+                    elif el.get("tag") == "a":
+                        href = el.get("href") or ""
+                        if "feishu.cn/docx/" in href:
+                            doc_url = href
+                        seg_txts.append(el.get("text") or href)
+                joined = "".join(seg_txts).strip()
+                if joined:
+                    lines.append(joined)
+        return "\n".join(lines), doc_url
+
+    @staticmethod
+    def _parse_daily_report(card_title: str, card_text: str, pushed_at: str, doc_url: str, doc_raw: str) -> Dict[str, Any]:
+        # Extract date & weekday from card_title e.g. "健康日报·2026-12-30·周三"
+        m_dt = re.search(r"(20\d\d-\d\d-\d\d)", card_title)
+        rep_date = m_dt.group(1) if m_dt else pushed_at[:10]
+        m_wd = re.search(r"(周[一二三四五六日天])", card_title)
+        weekday = m_wd.group(1) if m_wd else ""
+
+        # Verdict line & recovery score
+        verdict_level = "green"
+        verdict_text = "今日适合运动"
+        rec_score: Optional[int] = None
+        m_score = re.search(r"恢复评分\s*(\d+)\s*/\s*100", card_text) or re.search(r"恢复评分\s*(\d+)\s*/\s*100", doc_raw[:1500])
+        if m_score:
+            rec_score = int(m_score.group(1))
+
+        for ln in card_text.splitlines():
+            s = ln.strip()
+            if any(ic in s for ic in ("🟢", "🟡", "🔴")):
+                if "🔴" in s:
+                    verdict_level = "red"
+                elif "🟡" in s:
+                    verdict_level = "amber"
+                else:
+                    verdict_level = "green"
+                # Strip leading emoji and trailing (恢复评分...)
+                clean_v = re.sub(r"^[🟢🟡🔴\s]+", "", s)
+                clean_v = re.sub(r"（恢复评分.*?）", "", clean_v).strip()
+                # Remove "· 暂无课表" noise since PULSE already manages the live schedule
+                clean_v = re.sub(r"\s*·\s*暂无课表", "", clean_v).strip()
+                if clean_v:
+                    verdict_text = clean_v
+                break
+
+        # Review bullet ("• 复盘：...")
+        review_summary = ""
+        m_rev = re.search(r"复盘[：:]\s*([^\n]+)", card_text)
+        if m_rev:
+            review_summary = m_rev.group(1).strip()
+
+        # Headline ("🧭 ...")
+        headline = ""
+        m_head = re.search(r"🧭\s*([^\n]+)", card_text)
+        if m_head:
+            headline = m_head.group(1).strip()
+
+        # Action items ("💡 今天这么做" -> numbered lines)
+        actions: List[str] = []
+        if "今天这么做" in card_text:
+            after_act = card_text.split("今天这么做", 1)[1]
+            for ln in after_act.splitlines():
+                s = ln.strip()
+                if s.startswith(("🧭", "🔍", "🏃", "📌")):
+                    break
+                m_num = re.match(r"^\d+[\.\、\)]\s*(.+)$", s)
+                if m_num:
+                    actions.append(m_num.group(1).strip())
+
+        # New findings ("🔍 新发现" -> bullet lines)
+        insights: List[str] = []
+        if "新发现" in card_text:
+            after_ins = card_text.split("新发现", 1)[1]
+            for ln in after_ins.splitlines():
+                s = ln.strip()
+                if s.startswith(("🏃", "📌")):
+                    break
+                if s.startswith(("•", "-", "·")):
+                    clean_i = re.sub(r"^[•\-·\s]+", "", s)
+                    clean_i = re.sub(r"^[📊🔍💡🧭\s]+", "", clean_i).strip()
+                    if clean_i:
+                        insights.append(clean_i)
+
+        # Parse 6-dimension score breakdown from top block of daily_doc if matching date
+        score_dims: List[Dict[str, str]] = []
+        if doc_raw:
+            # Slice first daily entry
+            first_entry = doc_raw[:4500]
+            dim_names = [
+                ("睡眠时长", "睡眠时长"),
+                ("睡眠评分", "睡眠评分"),
+                ("HRV", "夜间 HRV"),
+                ("静息心率", "静息心率"),
+                ("Body Battery", "身体电量"),
+                ("压力", "全天压力"),
+            ]
+            tokens = [t.strip() for t in first_entry.splitlines() if t.strip()]
+            for raw_k, disp_k in dim_names:
+                for idx_t, tok in enumerate(tokens[:-2]):
+                    if tok == raw_k and re.match(r"^\d+\s*/\s*\d+$", tokens[idx_t + 1]):
+                        score_dims.append(
+                            {
+                                "name": disp_k,
+                                "score": tokens[idx_t + 1].replace(" ", ""),
+                                "note": tokens[idx_t + 2],
+                            }
+                        )
+                        break
+
+        # Extract knee rehab minimal prescription line
+        rehab_tip = ""
+        for a_txt in actions:
+            if "康复" in a_txt or "臀桥" in a_txt or "膝" in a_txt:
+                rehab_tip = a_txt
+                break
+        if not rehab_tip:
+            m_rh = re.search(r"(膝康复[^\n。]+)", card_text)
+            if m_rh:
+                rehab_tip = m_rh.group(1).strip()
+
+        return {
+            "date": rep_date,
+            "weekday": weekday,
+            "title": f"佳明健康日报 · {rep_date}" + (f" ({weekday})" if weekday else ""),
+            "pushed_at": pushed_at,
+            "doc_url": doc_url,
+            "recovery_score": rec_score,
+            "verdict_text": verdict_text,
+            "verdict_level": verdict_level,
+            "headline": headline or verdict_text,
+            "review_summary": review_summary,
+            "score_dims": score_dims,
+            "insights": insights[:3],
+            "actions": actions[:4],
+            "rehab_tip": rehab_tip,
+        }
+
+    @staticmethod
+    def _parse_weekly_doc_blocks(doc_raw: str, doc_url: str, latest_card_map: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
+        if not doc_raw:
+            return []
+        headers = list(re.finditer(r"训练周报\s*[·|]\s*(20\d\d-W\d+)（([^）]+)）", doc_raw))
+        out: List[Dict[str, Any]] = []
+
+        for idx, m in enumerate(headers[:6]):
+            week_key = m.group(1)
+            date_span = m.group(2)
+            start_pos = m.start()
+            end_pos = headers[idx + 1].start() if idx + 1 < len(headers) else len(doc_raw)
+            block = doc_raw[start_pos:end_pos]
+            tokens = [t.strip() for t in block.splitlines() if t.strip()]
+
+            gen_m = re.search(r"生成时间[：:]\s*([0-9\-:\s]+)", block)
+            generated_at = gen_m.group(1).strip() if gen_m else ""
+
+            # 1. KPIs (一、本周总览)
+            kpi_keys = ["训练时长", "训练负荷", "训练次数", "均睡眠", "均静息心率", "均 HRV"]
+            kpis: List[Dict[str, str]] = []
+            for kk in kpi_keys:
+                for i_t, tk in enumerate(tokens[:-3]):
+                    if tk == kk:
+                        kpis.append(
+                            {
+                                "label": kk,
+                                "val": tokens[i_t + 1],
+                                "prev": tokens[i_t + 2],
+                                "delta": tokens[i_t + 3],
+                            }
+                        )
+                        break
+
+            # 2. Sport Structure (二、训练结构)
+            structure: List[Dict[str, Any]] = []
+            if "二、训练结构" in block:
+                sec2 = block.split("二、训练结构", 1)[1].split("三、课表完成率", 1)[0]
+                t2 = [x.strip() for x in sec2.splitlines() if x.strip()]
+                for sp in ("骑行", "游泳", "跑步", "力量"):
+                    for i_t, tk in enumerate(t2[:-5]):
+                        if tk == sp and re.match(r"^\d+$", t2[i_t + 1]):
+                            pct_m = re.search(r"(\d+)", t2[i_t + 5])
+                            structure.append(
+                                {
+                                    "sport": sp,
+                                    "sessions": t2[i_t + 1],
+                                    "duration": t2[i_t + 2],
+                                    "distance": t2[i_t + 3],
+                                    "load": t2[i_t + 4],
+                                    "pct": int(pct_m.group(1)) if pct_m else 0,
+                                }
+                            )
+                            break
+
+            # 3. Plan Completion (三、课表完成率)
+            completion_summary = ""
+            workouts: List[Dict[str, str]] = []
+            if "三、课表完成率" in block:
+                sec3 = block.split("三、课表完成率", 1)[1].split("四、每日明细", 1)[0]
+                t3 = [x.strip() for x in sec3.splitlines() if x.strip()]
+                if t3:
+                    completion_summary = t3[0]
+                for i_t, tk in enumerate(t3):
+                    if tk.startswith(("✅", "❌", "⏳", "🔄")) and i_t >= 2:
+                        workouts.append(
+                            {
+                                "plan": t3[i_t - 2],
+                                "target": t3[i_t - 1][:110] + ("…" if len(t3[i_t - 1]) > 110 else ""),
+                                "status": tk,
+                            }
+                        )
+
+            # 4. Daily Breakdown (四、每日明细)
+            daily_rows: List[Dict[str, str]] = []
+            if "四、每日明细" in block:
+                sec4 = block.split("四、每日明细", 1)[1].split("五、身体成分", 1)[0]
+                t4 = [x.strip() for x in sec4.splitlines() if x.strip()]
+                for i_t, tk in enumerate(t4[:-7]):
+                    if re.match(r"^周[一二三四五六日]\s*\d\d-\d\d$", tk):
+                        daily_rows.append(
+                            {
+                                "day": tk,
+                                "sleep": t4[i_t + 1],
+                                "sleep_score": t4[i_t + 2],
+                                "hrv": t4[i_t + 3],
+                                "rhr": t4[i_t + 4],
+                                "bb": t4[i_t + 5],
+                                "train": t4[i_t + 6],
+                                "load": t4[i_t + 7],
+                            }
+                        )
+
+            # 5. Risks (七、风险与问题)
+            risks: List[str] = []
+            if "七、风险与问题" in block:
+                sec7 = block.split("七、风险与问题", 1)[1].split("八、下周建议", 1)[0]
+                for ln in sec7.splitlines():
+                    s = ln.strip()
+                    if s and any(ic in s for ic in ("🟡", "🔴", "🟢", "⚠️")):
+                        risks.append(s)
+
+            # 6. Next-week Advice & Deep Diagnosis (八、下周建议) + Rehab Schedule
+            advice_bullets: List[str] = []
+            rehab_days: List[Dict[str, str]] = []
+            rehab_title = ""
+            if "八、下周建议" in block:
+                sec8 = block.split("八、下周建议", 1)[1]
+                for ln in sec8.splitlines():
+                    s = ln.strip()
+                    if re.match(r"^20\d\d-W\d+\s*排布", s):
+                        rehab_title = s
+                        break
+                    if s.startswith(("📊", "🔍", "😴", "✅", "💡", "1️⃣", "2️⃣", "3️⃣")):
+                        advice_bullets.append(s)
+
+                if rehab_title:
+                    sec_rh = sec8.split(rehab_title, 1)[1].split("动作要领与剂量", 1)[0]
+                    trh = [x.strip() for x in sec_rh.splitlines() if x.strip()]
+                    for i_t, tk in enumerate(trh[:-3]):
+                        if re.match(r"^周[一二三四五六日]\s*\d\d-\d\d$", tk):
+                            rehab_days.append(
+                                {
+                                    "day": tk,
+                                    "place": trh[i_t + 1],
+                                    "items": trh[i_t + 2],
+                                    "note": trh[i_t + 3],
+                                }
+                            )
+
+            # Merge IM card executive summary if available for this week
+            card_info = latest_card_map.get(week_key) or {}
+            headline = card_info.get("headline") or ""
+            if not headline and advice_bullets:
+                headline = re.sub(r"^[📊🔍💡\s]+", "", advice_bullets[0])[:76]
+            card_actions = card_info.get("actions") or []
+
+            out.append(
+                {
+                    "week_key": week_key,
+                    "date_span": date_span,
+                    "title": f"佳明训练周报 · {week_key}（{date_span}）",
+                    "generated_at": generated_at,
+                    "doc_url": doc_url,
+                    "headline": headline,
+                    "kpis": kpis,
+                    "structure": structure,
+                    "completion_summary": completion_summary,
+                    "workouts": workouts,
+                    "daily_rows": daily_rows,
+                    "risks": risks,
+                    "advice_bullets": advice_bullets[:5],
+                    "card_actions": card_actions,
+                    "rehab_title": rehab_title,
+                    "rehab_days": rehab_days,
+                }
+            )
+        return out
+
+    @staticmethod
+    def sync(
+        app_id: Optional[str] = None,
+        app_secret: Optional[str] = None,
+        chat_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        import requests
+
+        cfg = FeishuReportConnector._load_credentials()
+        if app_id:
+            cfg["app_id"] = app_id.strip()
+        if app_secret and app_secret != "••••••••":
+            cfg["app_secret"] = app_secret.strip()
+        if chat_id:
+            cfg["chat_id"] = chat_id.strip()
+
+        aid = (cfg.get("app_id") or "").strip()
+        asec = (cfg.get("app_secret") or "").strip()
+        cid = (cfg.get("chat_id") or "").strip()
+        daily_doc_id = cfg.get("daily_doc_id") or "VAIpdbv7ko2uPlxEXK3cyQkonyx"
+        weekly_doc_id = cfg.get("weekly_doc_id") or "Y56odH0G2om3RexfSMecOc59nbe"
+
+        if not aid or not asec:
+            return {"ok": False, "error": "缺少飞书机器人 App ID 或 App Secret"}
+
+        try:
+            sess = requests.Session()
+            tr = sess.post(
+                FeishuReportConnector.TOKEN_URL,
+                json={"app_id": aid, "app_secret": asec},
+                timeout=15,
+            ).json()
+            if tr.get("code") != 0 or not tr.get("tenant_access_token"):
+                err = f"飞书鉴权失败: {tr.get('msg')}"
+                update_source_info("feishu", status="error", last_error=err[:240])
+                return {"ok": False, "error": err}
+
+            headers = {"Authorization": f"Bearer {tr['tenant_access_token']}"}
+
+            # 1) Pull recent IM messages from default P2P chat to locate latest Daily & Weekly cards
+            latest_daily_card = None
+            weekly_cards_by_key: Dict[str, Dict[str, Any]] = {}
+            if cid:
+                mr = sess.get(
+                    FeishuReportConnector.MSG_URL,
+                    headers=headers,
+                    params={
+                        "container_id_type": "chat",
+                        "container_id": cid,
+                        "sort_type": "ByCreateTimeDesc",
+                        "page_size": 50,
+                    },
+                    timeout=20,
+                ).json()
+                for m in ((mr.get("data") or {}).get("items") or []):
+                    if m.get("msg_type") != "interactive":
+                        continue
+                    raw_body = (m.get("body") or {}).get("content") or ""
+                    if "健康日报" not in raw_body and "训练周报" not in raw_body:
+                        continue
+                    try:
+                        c_obj = json.loads(raw_body)
+                    except Exception:
+                        continue
+                    c_title = c_obj.get("title") or ""
+                    c_txt, c_url = FeishuReportConnector._flatten_card_elements(c_obj)
+                    ts_ms = int(m.get("create_time") or 0)
+                    pushed_str = (
+                        datetime.fromtimestamp(ts_ms / 1000.0).strftime("%Y-%m-%d %H:%M")
+                        if ts_ms
+                        else datetime.now().strftime("%Y-%m-%d %H:%M")
+                    )
+                    if "健康日报" in c_title and latest_daily_card is None:
+                        latest_daily_card = (c_title, c_txt, pushed_str, c_url)
+                        if c_url and "docx/" in c_url:
+                            daily_doc_id = c_url.split("docx/")[1].split("?")[0].strip("/")
+                    elif "训练周报" in c_title:
+                        wm = re.search(r"(20\d\d-W\d+)", c_title)
+                        if wm and wm.group(1) not in weekly_cards_by_key:
+                            w_lines = [x.strip() for x in c_txt.splitlines() if x.strip()]
+                            w_head = re.sub(r"^[💡🧭\s]+", "", w_lines[0]) if w_lines else ""
+                            w_acts = [
+                                re.sub(r"^[1-9️⃣✅\s\.、]+", "", x).strip()
+                                for x in w_lines
+                                if x.startswith(("1️⃣", "2️⃣", "3️⃣"))
+                            ]
+                            weekly_cards_by_key[wm.group(1)] = {
+                                "headline": w_head,
+                                "actions": w_acts,
+                                "pushed_at": pushed_str,
+                            }
+                            if c_url and "docx/" in c_url:
+                                weekly_doc_id = c_url.split("docx/")[1].split("?")[0].strip("/")
+
+            # 2) Fetch Daily & Weekly rolling Docx raw text for full tables & archived weeks
+            daily_doc_raw = ""
+            try:
+                dr = sess.get(
+                    FeishuReportConnector.DOC_RAW_URL.format(doc_id=daily_doc_id),
+                    headers=headers,
+                    timeout=20,
+                ).json()
+                if dr.get("code") == 0:
+                    daily_doc_raw = (dr.get("data") or {}).get("content") or ""
+            except Exception:
+                pass
+
+            weekly_doc_raw = ""
+            try:
+                wr = sess.get(
+                    FeishuReportConnector.DOC_RAW_URL.format(doc_id=weekly_doc_id),
+                    headers=headers,
+                    timeout=20,
+                ).json()
+                if wr.get("code") == 0:
+                    weekly_doc_raw = (wr.get("data") or {}).get("content") or ""
+            except Exception:
+                pass
+
+            daily_doc_url = f"https://feishu.cn/docx/{daily_doc_id}"
+            weekly_doc_url = f"https://feishu.cn/docx/{weekly_doc_id}"
+
+            daily_parsed = None
+            if latest_daily_card:
+                daily_parsed = FeishuReportConnector._parse_daily_report(
+                    latest_daily_card[0],
+                    latest_daily_card[1],
+                    latest_daily_card[2],
+                    latest_daily_card[3] or daily_doc_url,
+                    daily_doc_raw,
+                )
+
+            weekly_list = FeishuReportConnector._parse_weekly_doc_blocks(
+                weekly_doc_raw, weekly_doc_url, weekly_cards_by_key
+            )
+
+            now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+            saved_bundle = {
+                "daily": daily_parsed,
+                "weekly_list": weekly_list,
+                "synced_at": now_str,
+            }
+            set_setting("feishu_reports", saved_bundle)
+            update_source_info(
+                "feishu",
+                enabled=1,
+                status="connected",
+                last_sync=now_str,
+                last_error="",
+                config_patch={
+                    "app_id": aid,
+                    "app_secret": asec,
+                    "chat_id": cid,
+                    "daily_doc_id": daily_doc_id,
+                    "weekly_doc_id": weekly_doc_id,
+                },
+                stats_patch={
+                    "daily_date": (daily_parsed or {}).get("date"),
+                    "weekly_count": len(weekly_list),
+                    "latest_week": weekly_list[0]["week_key"] if weekly_list else None,
+                },
+            )
+            return {
+                "ok": True,
+                "daily_date": (daily_parsed or {}).get("date"),
+                "weekly_count": len(weekly_list),
+                "latest_week": weekly_list[0]["week_key"] if weekly_list else None,
+            }
+        except Exception as exc:
+            err = str(exc)
+            update_source_info("feishu", status="error", last_error=err[:240])
+            return {"ok": False, "error": f"飞书日报/周报同步失败: {err}"}
+
+
 def sync_all_enabled_sources() -> Dict[str, Any]:
     results: Dict[str, Any] = {}
-    for src in ("garmin", "strava", "icloud"):
+    for src in ("garmin", "strava", "feishu", "icloud"):
         info = get_source_info(src)
         if not info.get("enabled"):
             continue
@@ -1663,6 +2175,8 @@ def sync_all_enabled_sources() -> Dict[str, Any]:
             results["garmin"] = GarminConnector.connect_and_sync(days=14, force_login=False)
         elif src == "strava":
             results["strava"] = StravaConnector.sync()
+        elif src == "feishu":
+            results["feishu"] = FeishuReportConnector.sync()
         elif src == "icloud":
             results["icloud"] = ICloudHealthConnector.scan_and_sync_icloud_folder()
 

@@ -663,6 +663,9 @@ function renderAll(data) {
   // 9. Weekly Training Calendar (Garmin Calendar + Completed)
   renderWeeklyCalendar(overview.training_calendar);
 
+  // 9.5 Feishu Bot Garmin Daily Health Report Digest (Near Top of Overview)
+  renderFeishuDaily(overview.feishu_daily);
+
   // 10. Daily Sleep, Body Status & Intensity Advice + Half-Size Bilateral Knee Tracker
   renderDailyBrief(overview.daily_brief);
   renderInjuryTracker(overview.injury_tracker);
@@ -755,7 +758,287 @@ function renderAll(data) {
   renderActivitiesTable();
 
   // ---- TAB 5: PROFILE & DATA HUB ----
+  renderFeishuWeekly(data.feishu_weekly);
   renderDataHubStatus(meta, integration);
+}
+
+/* ==================== FEISHU GARMIN DAILY & WEEKLY REPORT RENDERERS ==================== */
+function escapeHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function renderFeishuDaily(daily) {
+  const wrap = $("feishuDailySection");
+  if (!wrap) return;
+  if (!daily || !daily.date) {
+    wrap.classList.add("hidden");
+    return;
+  }
+  wrap.classList.remove("hidden", "level-green", "level-amber", "level-red");
+  const lvl = daily.verdict_level || "green";
+  wrap.classList.add(`level-${lvl}`);
+
+  const pillCls = lvl === "green" ? "pill-green-soft" : (lvl === "red" ? "pill-red-soft" : "pill-amber-soft");
+  const scoreTxt = daily.recovery_score != null ? `恢复评分 ${daily.recovery_score}/100` : "佳明日报";
+  const dimsHtml = (daily.score_dims || []).length
+    ? `<div class="fs-dims-grid">${daily.score_dims.map((d) => `
+        <div class="fs-dim-chip" title="${escapeHtml(d.note)}">
+          <div class="fs-dim-top">
+            <span class="fs-dim-name">${escapeHtml(d.name)}</span>
+            <span class="fs-dim-score">${escapeHtml(d.score)}</span>
+          </div>
+          <div class="fs-dim-note">${escapeHtml(d.note)}</div>
+        </div>
+      `).join("")}</div>`
+    : "";
+
+  const insightsHtml = (daily.insights || []).length
+    ? `<ul class="fs-list">${daily.insights.map((it) => `<li>${escapeHtml(it)}</li>`).join("")}</ul>`
+    : `<div class="muted-meta">各项自主神经与恢复指标平稳。</div>`;
+
+  const actionsHtml = (daily.actions || []).length
+    ? `<ol class="fs-list">${daily.actions.map((it) => `<li>${escapeHtml(it)}</li>`).join("")}</ol>`
+    : `<div class="muted-meta">按当前恢复状态与教练课表稳态执行。</div>`;
+
+  wrap.innerHTML = `
+    <div class="fs-head-row">
+      <div class="fs-head-left">
+        <div class="section-label">
+          <span class="dot ${lvl === "green" ? "dot-green" : (lvl === "red" ? "dot-orange" : "dot-sky")}"></span>
+          <span>飞书佳明日报 · 核心归纳</span>
+        </div>
+        <span class="pill pill-blue-soft">${escapeHtml(daily.date)}${daily.weekday ? ` · ${escapeHtml(daily.weekday)}` : ""}</span>
+        <span class="pill ${pillCls}">${escapeHtml(scoreTxt)} · ${escapeHtml(daily.verdict_text || "")}</span>
+      </div>
+      <div class="fs-head-right">
+        ${daily.pushed_at ? `<span class="muted-meta">机器人推送 ${escapeHtml(daily.pushed_at.slice(5))}</span>` : ""}
+        ${daily.doc_url ? `<a class="fs-doc-link" href="${escapeHtml(daily.doc_url)}" target="_blank" rel="noopener">飞书完整日报 ↗</a>` : ""}
+      </div>
+    </div>
+
+    <div class="fs-headline-banner">
+      <div class="fs-headline-main">🧭 ${escapeHtml(daily.headline || daily.verdict_text || "")}</div>
+      ${daily.review_summary ? `<div class="fs-headline-sub">${escapeHtml(daily.review_summary)}</div>` : ""}
+    </div>
+
+    ${dimsHtml}
+
+    <div class="fs-two-col">
+      <div class="fs-panel-box">
+        <div class="fs-panel-title">
+          <span>🔍 核心发现与自律神经判读</span>
+          ${daily.pulse_plan_note ? `<span class="muted-meta">${escapeHtml(daily.pulse_plan_note)}</span>` : ""}
+        </div>
+        ${insightsHtml}
+      </div>
+      <div class="fs-panel-box">
+        <div class="fs-panel-title">
+          <span>💡 今日行动清单与 P2 护膝要求</span>
+        </div>
+        ${actionsHtml}
+      </div>
+    </div>
+  `;
+}
+
+let ACTIVE_FEISHU_WEEK = "";
+let SHOW_WEEKLY_WORKOUTS = false;
+
+function renderFeishuWeekly(weeklyBundle) {
+  const wrap = $("feishuWeeklySection");
+  if (!wrap) return;
+  const reports = weeklyBundle?.reports || [];
+  if (!reports.length) {
+    wrap.classList.add("hidden");
+    return;
+  }
+  wrap.classList.remove("hidden");
+
+  if (!ACTIVE_FEISHU_WEEK || !reports.some((r) => r.week_key === ACTIVE_FEISHU_WEEK)) {
+    ACTIVE_FEISHU_WEEK = reports[0].week_key;
+  }
+  const rep = reports.find((r) => r.week_key === ACTIVE_FEISHU_WEEK) || reports[0];
+
+  const weekTabsHtml = reports.map((r) => `
+    <button class="filter-pill ${r.week_key === rep.week_key ? "active" : ""}" data-fs-wk="${escapeHtml(r.week_key)}" style="padding:3px 10px;font-size:11.5px">
+      ${escapeHtml(r.week_key)} (${escapeHtml(r.date_span)})
+    </button>
+  `).join("");
+
+  const kpisHtml = (rep.kpis || []).map((k) => `
+    <div class="fs-wk-kpi">
+      <div class="fs-wk-kpi-lbl">${escapeHtml(k.label)}</div>
+      <div class="fs-wk-kpi-val">${escapeHtml(k.val)}</div>
+      <div class="fs-wk-kpi-sub">上周 ${escapeHtml(k.prev)} (${escapeHtml(k.delta)})</div>
+    </div>
+  `).join("");
+
+  const risksHtml = (rep.risks || []).length
+    ? `<div class="fs-risk-strip">${rep.risks.map((rk) => `<span class="fs-risk-tag">${escapeHtml(rk)}</span>`).join("")}</div>`
+    : "";
+
+  const sportColors = { "骑行": "#10b981", "游泳": "#0ea5e9", "跑步": "#2563eb", "力量": "#f97316" };
+  const structBarSegs = (rep.structure || [])
+    .filter((s) => s.pct > 0)
+    .map((s) => `<div style="width:${s.pct}%;background:${sportColors[s.sport] || "#64748b"}" title="${escapeHtml(s.sport)} ${s.pct}%"></div>`)
+    .join("");
+
+  const structRowsHtml = (rep.structure || []).map((s) => `
+    <tr>
+      <td><strong style="color:${sportColors[s.sport] || "inherit"}">${escapeHtml(s.sport)}</strong></td>
+      <td>${escapeHtml(s.sessions)} 次</td>
+      <td>${escapeHtml(s.duration)}</td>
+      <td>${escapeHtml(s.distance)}</td>
+      <td><strong>${escapeHtml(s.load)}</strong> (${s.pct}%)</td>
+    </tr>
+  `).join("");
+
+  const dailyRowsHtml = (rep.daily_rows || []).map((d) => `
+    <tr>
+      <td><strong>${escapeHtml(d.day)}</strong></td>
+      <td>${escapeHtml(d.sleep)} (${escapeHtml(d.sleep_score)})</td>
+      <td>${escapeHtml(d.hrv)}</td>
+      <td>${escapeHtml(d.rhr)}</td>
+      <td>${escapeHtml(d.bb)}</td>
+      <td>${escapeHtml(d.train)}</td>
+      <td><strong>${escapeHtml(d.load)}</strong></td>
+    </tr>
+  `).join("");
+
+  const adviceList = (rep.advice_bullets || []).map((b) => `<li>${escapeHtml(b)}</li>`).join("");
+
+  const rehabHtml = (rep.rehab_days || []).length
+    ? `
+      <div class="fs-panel-box" style="margin-top:10px">
+        <div class="fs-panel-title">
+          <span>🦵 ${escapeHtml(rep.rehab_title || "下周膝康复排布")}</span>
+        </div>
+        <div class="table-scroll">
+          <table class="fs-mini-table">
+            <thead><tr><th>日期</th><th>场地</th><th>康复动作</th><th>执行要点</th></tr></thead>
+            <tbody>
+              ${rep.rehab_days.map((rd) => `
+                <tr>
+                  <td><strong>${escapeHtml(rd.day)}</strong></td>
+                  <td>${escapeHtml(rd.place)}</td>
+                  <td>${escapeHtml(rd.items)}</td>
+                  <td>${escapeHtml(rd.note)}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `
+    : "";
+
+  const workoutsHtml = (rep.workouts || []).length
+    ? `
+      <div class="fs-panel-box" style="margin-top:10px">
+        <div class="fs-panel-title">
+          <span>📋 课表完成明细 · ${escapeHtml(rep.completion_summary || "")}</span>
+          <button id="btnToggleWkWorkouts" class="ghost-pill-btn" style="padding:2px 9px;font-size:11px">
+            ${SHOW_WEEKLY_WORKOUTS ? "收起明细" : `展开 ${rep.workouts.length} 节课表`}
+          </button>
+        </div>
+        ${SHOW_WEEKLY_WORKOUTS ? `
+          <div class="table-scroll">
+            <table class="fs-mini-table">
+              <thead><tr><th>课表</th><th>目标摘要</th><th>状态</th></tr></thead>
+              <tbody>
+                ${rep.workouts.map((w) => `
+                  <tr>
+                    <td><strong>${escapeHtml(w.plan)}</strong></td>
+                    <td>${escapeHtml(w.target)}</td>
+                    <td style="white-space:nowrap">${escapeHtml(w.status)}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        ` : ""}
+      </div>
+    `
+    : "";
+
+  wrap.innerHTML = `
+    <div class="fs-head-row">
+      <div class="fs-head-left">
+        <div class="section-label">
+          <span class="dot dot-blue"></span>
+          <span>飞书佳明训练周报 · 周期复盘与康复档案</span>
+        </div>
+        <div class="filter-pills" id="feishuWeekTabs">${weekTabsHtml}</div>
+      </div>
+      <div class="fs-head-right">
+        ${rep.generated_at ? `<span class="muted-meta">生成于 ${escapeHtml(rep.generated_at)}</span>` : ""}
+        ${rep.doc_url ? `<a class="fs-doc-link" href="${escapeHtml(rep.doc_url)}" target="_blank" rel="noopener">飞书周报沉淀文档 ↗</a>` : ""}
+      </div>
+    </div>
+
+    ${rep.headline ? `
+      <div class="fs-headline-banner">
+        <div class="fs-headline-main">💡 ${escapeHtml(rep.week_key)} 核心结论：${escapeHtml(rep.headline)}</div>
+        ${rep.completion_summary ? `<div class="fs-headline-sub">${escapeHtml(rep.completion_summary)}</div>` : ""}
+      </div>
+    ` : ""}
+
+    ${risksHtml}
+    <div class="fs-wk-kpi-grid">${kpisHtml}</div>
+
+    <div class="fs-two-col">
+      <div>
+        <div class="fs-panel-box">
+          <div class="fs-panel-title"><span>📊 四项训练结构与负荷占比</span></div>
+          <div class="fs-struct-bar">${structBarSegs}</div>
+          <table class="fs-mini-table">
+            <thead><tr><th>项目</th><th>次数</th><th>时长</th><th>距离</th><th>负荷 (占比)</th></tr></thead>
+            <tbody>${structRowsHtml}</tbody>
+          </table>
+        </div>
+
+        ${dailyRowsHtml ? `
+          <div class="fs-panel-box" style="margin-top:10px">
+            <div class="fs-panel-title"><span>📅 本周 7 日体征与负荷明细</span></div>
+            <div class="table-scroll">
+              <table class="fs-mini-table">
+                <thead><tr><th>日期</th><th>睡眠(分)</th><th>HRV</th><th>RHR</th><th>BB峰</th><th>训练</th><th>负荷</th></tr></thead>
+                <tbody>${dailyRowsHtml}</tbody>
+              </table>
+            </div>
+          </div>
+        ` : ""}
+        ${workoutsHtml}
+      </div>
+
+      <div>
+        <div class="fs-panel-box">
+          <div class="fs-panel-title"><span>🧭 周度深度复盘与下周执行建议</span></div>
+          <ul class="fs-list">${adviceList}</ul>
+        </div>
+        ${rehabHtml}
+      </div>
+    </div>
+  `;
+
+  wrap.querySelectorAll("[data-fs-wk]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      ACTIVE_FEISHU_WEEK = btn.dataset.fsWk;
+      renderFeishuWeekly(weeklyBundle);
+    });
+  });
+
+  const toggleBtn = $("btnToggleWkWorkouts");
+  if (toggleBtn) {
+    toggleBtn.addEventListener("click", () => {
+      SHOW_WEEKLY_WORKOUTS = !SHOW_WEEKLY_WORKOUTS;
+      renderFeishuWeekly(weeklyBundle);
+    });
+  }
 }
 
 /* ==================== BODY COMPOSITION & SCALE TREND RENDERER ==================== */

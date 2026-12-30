@@ -203,7 +203,7 @@ def init_db() -> None:
             conn.execute("ALTER TABLE planned_workouts ADD COLUMN steps_json TEXT DEFAULT '[]'")
 
         # Ensure default data_sources rows exist
-        for src in ("icloud", "garmin", "strava"):
+        for src in ("icloud", "garmin", "strava", "feishu"):
             conn.execute(
                 """
                 INSERT OR IGNORE INTO data_sources (source, enabled, status, config_json, stats_json)
@@ -355,7 +355,7 @@ def get_all_sources(redact_secrets: bool = True) -> Dict[str, Dict[str, Any]]:
     rows = conn.execute("SELECT * FROM data_sources").fetchall()
     conn.close()
     out: Dict[str, Dict[str, Any]] = {}
-    secret_keys = {"password", "client_secret", "access_token", "refresh_token", "app_password"}
+    secret_keys = {"password", "client_secret", "access_token", "refresh_token", "app_password", "app_secret"}
     for r in rows:
         d = dict(r)
         cfg = json.loads(d.pop("config_json") or "{}")

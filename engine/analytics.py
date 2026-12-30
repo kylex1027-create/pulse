@@ -1,5 +1,6 @@
 import json
 import math
+import re
 import statistics
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
@@ -307,6 +308,7 @@ def build_dashboard_payload() -> Dict[str, Any]:
         for r in conn.execute("SELECT * FROM body_composition ORDER BY date ASC").fetchall()
     ]
     total_act_override = get_setting("total_activities_count", None)
+    feishu_reports_raw = get_setting("feishu_reports", {}) or {}
     conn.close()
 
     sources = get_all_sources(redact_secrets=True)
@@ -970,17 +972,35 @@ def build_dashboard_payload() -> Dict[str, Any]:
     today_iso_str = today_date.strftime("%Y-%m-%d")
 
     planned_by_date: Dict[str, List[Dict[str, Any]]] = {}
-    for pw in planned_rows:
+    # Order garmin_calendar (structured steps) before manual so duplicate titles merge cleanly
+    sorted_planned = sorted(
+        planned_rows,
+        key=lambda r: (r["date"], 0 if r.get("source") == "garmin_calendar" else 1),
+    )
+    seen_plan_keys: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+    for pw in sorted_planned:
         dur_min = round((pw.get("duration_sec") or 0) / 60.0) if pw.get("duration_sec") else None
         try:
             steps_parsed = json.loads(pw.get("steps_json") or "[]")
         except Exception:
             steps_parsed = []
+        cat_k = pw.get("category") or "other"
+        norm_t = re.sub(r"[×\*xX\s\-_（）\(\)]+", "", (pw.get("title") or "").lower())
+        dedup_key = (pw["date"], cat_k, norm_t)
+        if dedup_key in seen_plan_keys:
+            ex_item = seen_plan_keys[dedup_key]
+            if not ex_item["description"] and pw.get("description"):
+                ex_item["description"] = pw["description"]
+            if not ex_item["duration_label"] and dur_min:
+                ex_item["duration_label"] = format_duration_hm(dur_min)
+            if not ex_item["distance_km"] and pw.get("distance_m"):
+                ex_item["distance_km"] = round((pw.get("distance_m") or 0) / 1000.0, 1)
+            continue
         item = {
             "id": pw["id"],
             "date": pw["date"],
             "title": pw["title"],
-            "category": pw.get("category") or "other",
+            "category": cat_k,
             "sport_type": pw.get("sport_type") or "",
             "duration_label": format_duration_hm(dur_min) if dur_min else "",
             "distance_km": round((pw.get("distance_m") or 0) / 1000.0, 1) if pw.get("distance_m") else None,
@@ -989,6 +1009,7 @@ def build_dashboard_payload() -> Dict[str, Any]:
             "steps": steps_parsed,
             "description": pw.get("description") or "",
         }
+        seen_plan_keys[dedup_key] = item
         planned_by_date.setdefault(pw["date"], []).append(item)
 
     completed_by_date: Dict[str, List[Dict[str, Any]]] = {}
@@ -1119,6 +1140,22 @@ def build_dashboard_payload() -> Dict[str, Any]:
         tmr_titles = " / ".join(p["title"] for p in tomorrow_plan_list)
         tmr_hard_note = f"同时为明日计划「{tmr_titles}」留足恢复窗口。"
 
+    # Enrich Feishu Daily Report actions with PULSE live schedule if Feishu bot hadn't ingested this week's schedule yet
+    feishu_daily = dict(feishu_reports_raw.get("daily") or {}) if feishu_reports_raw.get("daily") else None
+    if feishu_daily:
+        rep_d = feishu_daily.get("date") or today_iso_str
+        plans_for_rep = planned_by_date.get(rep_d, [])
+        if plans_for_rep:
+            plan_names = " + ".join(p["title"] for p in plans_for_rep)
+            feishu_daily["pulse_plan_note"] = f"看板当日课表：{plan_names}"
+            patched_actions = []
+            for act_line in (feishu_daily.get("actions") or []):
+                if "课表强度超出" in act_line or "暂无课表" in act_line:
+                    patched_actions.append(f"结合看板今日课表「{plan_names}」，按当前建议强度稳态执行，不额外叠课补量")
+                else:
+                    patched_actions.append(act_line)
+            feishu_daily["actions"] = patched_actions
+    feishu_weekly_list = feishu_reports_raw.get("weekly_list") or []
     # Check ALL completed workouts today (supports 1, 2, 3+ multi-sport sessions!)
     today_completed_raw = sorted(
         [a for a in act_rows if a["date"] == today_iso_str],
@@ -1362,6 +1399,7 @@ def build_dashboard_payload() -> Dict[str, Any]:
             "profile": profile,
         },
         "overview": {
+            "feishu_daily": feishu_daily,
             "body_composition": body_comp_payload,
             "daily_brief": daily_brief,
             "tech_focus": tech_focus_list,
@@ -1539,4 +1577,8 @@ def build_dashboard_payload() -> Dict[str, Any]:
         },
         "vitals_history": vitals_30d,
         "activities": formatted_activities,
+        "feishu_weekly": {
+            "synced_at": feishu_reports_raw.get("synced_at"),
+            "reports": feishu_weekly_list,
+        },
     }

@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PULSE · IRONMAN 身体状态与运动表现实时看板</title>
-  <link rel="icon" type="image/png" href="./ironman-logo.png?v=20261230161729" />
-  <link rel="stylesheet" href="./styles.css?v=20261230161729" />
+  <link rel="icon" type="image/png" href="./ironman-logo.png?v=20261230162859" />
+  <link rel="stylesheet" href="./styles.css?v=20261230162859" />
 </head>
 <body>
   <!-- Sticky Top Navigation Bar -->
@@ -13,7 +13,7 @@
     <div class="topbar-inner">
       <div class="brand-group">
         <div class="brand-logo ironman-logo" aria-label="IRONMAN" title="IRONMAN · PULSE">
-          <img src="./ironman-logo.png?v=20261230161729" alt="IRONMAN" />
+          <img src="./ironman-logo.png?v=20261230162859" alt="IRONMAN" />
         </div>
         <div class="brand-text">
           <div class="brand-title-row">
@@ -100,6 +100,9 @@
           <div id="weeklyCalendarGrid" class="week-cal-grid"></div>
         </article>
       </div>
+
+      <!-- Row 0.2 (Top Summary): Feishu Bot Garmin Daily Health Report Executive Digest -->
+      <article id="feishuDailySection" class="card feishu-daily-card hidden"></article>
 
       <!-- Row 0.5 (Adjacent to Schedule): 50% Body Status & Intensity Advice + 50% Sleep Analysis -->
       <div class="grid-2 analysis-pair-row">
@@ -694,10 +697,13 @@
 
     <!-- ==================== TAB 5: 档案与追踪 (PROFILE & DATA HUB) ==================== -->
     <section id="tab-profile" class="tab-panel">
+      <!-- Top Archive Channel: Feishu Bot Garmin Weekly Training Report & Knee Rehab Schedule -->
+      <article id="feishuWeeklySection" class="card feishu-weekly-card hidden"></article>
+
       <div class="hub-intro-banner card">
         <div>
-          <h2 class="hub-banner-title">Garmin + Strava 实时数据接入中心</h2>
-          <p class="hub-banner-desc">已为您配置为纯 <strong>Garmin Connect (国服/国际服)</strong> + <strong>Strava API</strong> 双源融合模式。系统自动对同一次训练合并去重、后台定时轮询并通过 SSE 实时推送到当前 Chrome 页面。</p>
+          <h2 class="hub-banner-title">Garmin + Strava + 飞书机器人 实时数据接入中心</h2>
+          <p class="hub-banner-desc">已为您配置为 <strong>Garmin Connect</strong> + <strong>Strava API</strong> + <strong>飞书佳明日报/周报机器人</strong> 多源融合模式。系统每 15 分钟自动轮询同步活动、生理阈值与飞书日报/周报，并推送到云端与手机看板。</p>
         </div>
         <button id="syncAllHubBtn" class="primary-btn">立即全量同步</button>
       </div>
@@ -867,7 +873,7 @@
   <div id="unlockModal" class="unlock-backdrop hidden">
     <div class="unlock-card card">
       <div class="brand-logo ironman-logo" style="margin:0 auto 12px;width:48px;height:48px">
-        <img src="./ironman-logo.png?v=20261230161729" alt="IRONMAN" />
+        <img src="./ironman-logo.png?v=20261230162859" alt="IRONMAN" />
       </div>
       <h2 style="font-size:18px;font-weight:800;margin-bottom:6px">PULSE · 隐私加密云端看板</h2>
       <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:14px">当前为跨设备云端加密快照（AES-256-GCM 端到端保护），请输入访问口令在浏览器本地解密查看。</p>
@@ -883,6 +889,6 @@
   <!-- Toast Notification -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="./app.js?v=20261230161729"></script>
+  <script src="./app.js?v=20261230162859"></script>
 </body>
 </html>
