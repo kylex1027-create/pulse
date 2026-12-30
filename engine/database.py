@@ -512,23 +512,35 @@ def upsert_activity(act: Dict[str, Any]) -> bool:
                                 """
                                 UPDATE activities
                                 SET source = ?,
+                                    moving_sec = CASE WHEN COALESCE(moving_sec, 0) > 0 THEN moving_sec ELSE ? END,
                                     avg_hr = COALESCE(avg_hr, ?),
                                     max_hr = COALESCE(max_hr, ?),
                                     elevation_gain_m = CASE WHEN elevation_gain_m > 0 THEN elevation_gain_m ELSE ? END,
                                     avg_cadence = COALESCE(avg_cadence, ?),
-                                    avg_power = COALESCE(avg_power, ?),
+                                    avg_power = CASE WHEN COALESCE(?, 0) > COALESCE(avg_power, 0) THEN ? ELSE COALESCE(avg_power, ?) END,
                                     aerobic_te = COALESCE(aerobic_te, ?),
-                                    trimp = COALESCE(trimp, ?)
+                                    anaerobic_te = COALESCE(anaerobic_te, ?),
+                                    ef = COALESCE(?, ef),
+                                    vdot_est = COALESCE(?, vdot_est),
+                                    trimp = CASE WHEN COALESCE(?, 0) > COALESCE(trimp, 0) THEN ? ELSE COALESCE(trimp, ?) END
                                 WHERE id = ?
                                 """,
                                 (
                                     merged_source,
+                                    act.get("moving_sec"),
                                     act.get("avg_hr"),
                                     act.get("max_hr"),
                                     act.get("elevation_gain_m", 0),
                                     act.get("avg_cadence"),
                                     act.get("avg_power"),
+                                    act.get("avg_power"),
+                                    act.get("avg_power"),
                                     act.get("aerobic_te"),
+                                    act.get("anaerobic_te"),
+                                    act.get("ef"),
+                                    act.get("vdot_est"),
+                                    act.get("trimp"),
+                                    act.get("trimp"),
                                     act.get("trimp"),
                                     row["id"],
                                 ),

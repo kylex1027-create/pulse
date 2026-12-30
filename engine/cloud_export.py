@@ -97,6 +97,15 @@ def export_static_site(passcode: Optional[str] = None) -> Dict[str, Any]:
     with open(plain_path, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, ensure_ascii=False, separators=(",", ":"))
 
+    # Also refresh dashboard.enc.json so any browser tab caching older encrypted-loader JS never sees stale snapshots
+    enc_path = os.path.join(DOCS_DATA_DIR, "dashboard.enc.json")
+    try:
+        enc_doc = encrypt_payload_aes_gcm(payload, pw)
+        with open(enc_path, "w", encoding="utf-8") as fh:
+            json.dump(enc_doc, fh, ensure_ascii=False, separators=(",", ":"))
+    except Exception:
+        pass
+
     return {"ok": True, "path": plain_path, "exported_at": exported_at}
 
 

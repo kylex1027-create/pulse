@@ -691,8 +691,11 @@ function renderAll(data) {
   } else {
     $("athVo2Title").textContent = "Garmin VO₂max & 生理阈值";
     $("athVo2Aw").textContent = tc.vo2max_garmin.toFixed(1);
-    $("athVo2Unit").textContent = "Garmin";
-    $("athVo2Foot").textContent = `LTHR ${tc.lthr_bpm} / ${tc.lt_pace}${tc.cycling_ftp ? ` · FTP ${tc.cycling_ftp}W` : ""}`;
+    $("athVo2Unit").textContent = tc.vo2max_cycling ? `跑 · 骑 ${tc.vo2max_cycling.toFixed(1)}` : "Garmin";
+    const ftpTxt = tc.cycling_ftp
+      ? ` · FTP ${tc.cycling_ftp}W${tc.strava_ftp && tc.strava_ftp !== tc.cycling_ftp ? ` (Strava ${tc.strava_ftp}W)` : ""}`
+      : "";
+    $("athVo2Foot").textContent = `LTHR ${tc.lthr_bpm} / ${tc.lt_pace}${ftpTxt}`;
   }
 
   $("athStrBadge").textContent = `目标 ${tc.strength_28d_target} 次`;
@@ -711,14 +714,18 @@ function renderAll(data) {
   $("pmcHeadTsb").textContent = overview.running_fitness.tsb;
   renderPmc90dChart(athletic.pmc_90d);
 
-  $("racePredTitle").textContent = `实时比赛成绩预测 (Jack Daniels VDOT ${overview.running_fitness.effective_vdot.toFixed(1)})`;
+  $("racePredTitle").textContent = `实时比赛成绩预测 (有效 VDOT ${overview.running_fitness.effective_vdot.toFixed(1)})`;
+  const raceCardSub = $("racePredTitle")?.closest(".card")?.querySelector(".muted-meta");
+  if (raceCardSub && athletic.race_pred_basis) {
+    raceCardSub.textContent = athletic.race_pred_basis;
+  }
   $("racePredictionsGrid").innerHTML = athletic.race_predictions.map((r) => `
     <div class="race-card">
       <div class="race-dist-label">${r.label}</div>
       <div class="race-pred-time">${r.predicted_time}</div>
-      <div class="race-pace">均配 ${r.pace}</div>
+      <div class="race-pace">均配 ${r.pace}${r.garmin_pred ? ` · Garmin ${r.garmin_pred}` : ""}</div>
       <div class="race-pb-row">
-        <span>历史 PB</span>
+        <span>${r.pb_label || "历史 PB"}</span>
         <strong>${r.pb}</strong>
       </div>
     </div>
@@ -1488,17 +1495,22 @@ async function loadDashboard() {
 
   // 2) Open Direct Cloud Snapshot Mode (zero password, instant open on any device)
   IS_STATIC_CLOUD = true;
+  let cloudJson = null;
   try {
     const plainResp = await fetch(`./data/dashboard.json?t=${Date.now()}`, { cache: "no-store" });
     if (plainResp.ok) {
-      const data = applyLocalOverrides(await plainResp.json());
-      $("unlockModal")?.classList.add("hidden");
-      renderAll(data);
-      const exp = data.cloud_snapshot?.exported_at || "";
-      $("syncStatusText").textContent = `云端同步 ${exp ? exp.slice(11) : "实时"}`;
-      return;
+      cloudJson = await plainResp.json();
     }
   } catch (_) {}
+
+  if (cloudJson) {
+    const data = applyLocalOverrides(cloudJson);
+    $("unlockModal")?.classList.add("hidden");
+    renderAll(data);
+    const exp = data.cloud_snapshot?.exported_at || "";
+    $("syncStatusText").textContent = `云端同步 ${exp ? exp.slice(11) : "实时"}`;
+    return;
+  }
 
   // Legacy encrypted fallback if dashboard.json is absent
   const encResp = await fetch(`./data/dashboard.enc.json?t=${Date.now()}`, { cache: "no-store" });

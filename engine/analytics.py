@@ -44,13 +44,27 @@ def compute_trimp(
     rhr: float = 52.0,
     max_hr: float = 190.0,
     category: str = "running",
+    avg_power: Optional[float] = None,
+    cycling_ftp: Optional[float] = None,
 ) -> float:
     mins = max(0.0, duration_sec / 60.0)
     if mins <= 0:
         return 0.0
+    hr_trimp = 0.0
     if avg_hr and avg_hr > rhr + 5 and max_hr > rhr + 20:
         hrr = clamp((avg_hr - rhr) / (max_hr - rhr), 0.05, 1.0)
-        return round(mins * hrr * 0.64 * math.exp(1.92 * hrr), 1)
+        hr_trimp = mins * hrr * 0.64 * math.exp(1.92 * hrr)
+
+    pwr_trimp = 0.0
+    if category == "cycling" and avg_power and cycling_ftp and cycling_ftp >= 100:
+        if_ratio = clamp(float(avg_power) / float(cycling_ftp), 0.35, 1.35)
+        tss_est = (duration_sec / 3600.0) * (if_ratio ** 2) * 100.0
+        pwr_trimp = tss_est * 0.92
+
+    best = max(hr_trimp, pwr_trimp)
+    if best > 0:
+        return round(best, 1)
+
     # Fallback intensity multipliers
     mult = {
         "running": 1.15,
@@ -70,6 +84,40 @@ def jack_daniels_vdot_from_race(distance_m: float, time_sec: float) -> float:
     vo2 = -4.60 + 0.182258 * v + 0.000104 * (v ** 2)
     pct = 0.8 + 0.1894393 * math.exp(-0.012778 * t_min) + 0.2989558 * math.exp(-0.1932605 * t_min)
     return round(vo2 / pct, 1)
+
+
+def estimate_run_vdot(
+    distance_m: float,
+    moving_sec: float,
+    avg_hr: Optional[float],
+    rhr: float = 50.0,
+    max_hr: float = 190.0,
+    is_treadmill: bool = False,
+) -> Optional[float]:
+    """
+    Physiologically calibrated submaximal/race VDOT estimator (Jack Daniels O2 cost + Londeree/ACSM %MHR-%VO2max).
+    Prevents easy aerobic runs from inflating VDOT while honoring real race clock times as a floor.
+    """
+    if distance_m < 3500 or moving_sec < 720:
+        return None
+    eff_dist = distance_m * (0.97 if is_treadmill else 1.0)
+    race_floor = jack_daniels_vdot_from_race(eff_dist, moving_sec)
+    if not avg_hr or avg_hr < rhr + 22 or max_hr <= rhr + 30:
+        return race_floor if 28.0 <= race_floor <= 78.0 else None
+
+    t_min = moving_sec / 60.0
+    v = eff_dist / t_min  # m/min
+    vo2_cost = -4.60 + 0.182258 * v + 0.000104 * (v ** 2)
+    if vo2_cost <= 10.0:
+        return None
+
+    pct_mhr = clamp(avg_hr / max_hr, 0.55, 1.0)
+    # Londeree & Ames / ACSM %MHR -> %VO2max relation, with mild cardiac drift discount on >90min long runs
+    drift_adj = min(0.035, max(0.0, (t_min - 90.0) / 150.0 * 0.035))
+    pct_vo2max = clamp(1.28 * pct_mhr - 0.226 - drift_adj, 0.48, 0.98)
+    submax_vdot = vo2_cost / pct_vo2max
+    est = round(max(race_floor, submax_vdot), 1)
+    return est if 28.0 <= est <= 78.0 else None
 
 
 def jack_daniels_predict_time(vdot: float, distance_m: float) -> float:
@@ -101,6 +149,9 @@ def multisport_scores(
     ftp_fallback: Optional[float] = None,
     strength_target_28d: int = 8,
     window: int = 42,
+    rhr: float = 50.0,
+    max_hr: float = 190.0,
+    vdot_anchor: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Score each discipline 0-100 over a rolling window and blend into a multi-sport index."""
     start = (end_dt - timedelta(days=window - 1)).strftime("%Y-%m-%d")
@@ -122,26 +173,49 @@ def multisport_scores(
         "strength": sum(secs(a) for a in lifts) / 3600.0,
     }
 
-    # Running: capacity from VDOT, volume vs 30 km/week
+    # Running: capacity from physiological VDOT (recomputed cleanly), volume vs 35 km/week
     run_km = sum((a.get("distance_m") or 0) for a in runs) / 1000.0
-    vdots = [float(a["vdot_est"]) for a in runs if a.get("vdot_est") and (a.get("distance_m") or 0) >= 3000]
-    vdot = round(statistics.mean(vdots), 1) if vdots else None
-    run_vol = clamp(run_km / (30.0 * weeks) * 100, 0, 100)
-    run_score = (0.7 * clamp(vdot / 60.0 * 100, 30, 99) + 0.3 * run_vol) if vdot else 0.35 * run_vol
+    vdots: List[float] = []
+    for a in runs:
+        dm = float(a.get("distance_m") or 0)
+        ms_s = secs(a)
+        is_tm = any(
+            k in f"{a.get('sport_type') or ''} {a.get('name') or ''}".lower()
+            for k in ("treadmill", "virtual", "indoor", "跑步机", "室内")
+        )
+        v_calc = estimate_run_vdot(dm, ms_s, a.get("avg_hr"), rhr, max_hr, is_treadmill=is_tm)
+        if v_calc:
+            vdots.append(v_calc)
+    if vdot_anchor:
+        vdot = round(vdot_anchor, 1)
+    elif vdots:
+        top_vdots = sorted(vdots, reverse=True)[: max(1, min(4, (len(vdots) + 1) // 2))]
+        vdot = round(0.6 * statistics.mean(top_vdots) + 0.4 * statistics.median(vdots), 1)
+    else:
+        vdot = None
+    run_vol = clamp(run_km / (35.0 * weeks) * 100, 0, 100)
+    run_score = (0.7 * clamp(vdot / 58.0 * 100, 30, 99) + 0.3 * run_vol) if vdot else 0.35 * run_vol
 
-    # Cycling: capacity from Garmin FTP (or best 30min+ ride power * 0.95), volume vs 3 h/week
+    # Cycling: capacity from Garmin/Strava FTP (or best 30min+ ride power * 0.95), volume vs 3 h/week
     powers = [float(a["avg_power"]) for a in rides if a.get("avg_power") and secs(a) >= 1800]
     est_ftp = round(max(powers) * 0.95) if powers else 0
-    ftp = max(est_ftp, int(ftp_fallback or 0)) if (est_ftp or (ftp_fallback and rides)) else None
+    ftp = max(est_ftp, int(ftp_fallback or 0)) if (est_ftp or (ftp_fallback and rides)) else (int(ftp_fallback) if ftp_fallback else None)
     ride_vol = clamp(hours["ride"] / (3.0 * weeks) * 100, 0, 100)
-    ride_score = (0.7 * clamp(ftp / 300.0 * 100, 30, 99) + 0.3 * ride_vol) if ftp else 0.35 * ride_vol
+    ride_score = (0.7 * clamp(ftp / 290.0 * 100, 30, 99) + 0.3 * ride_vol) if ftp else 0.35 * ride_vol
 
-    # Swimming: capacity from best pace per 100m, volume vs 6 km/week
+    # Swimming: capacity from weighted moving pace + best session pace per 100m, volume vs 5.5 km/week
     swim_m = sum((a.get("distance_m") or 0) for a in swims)
-    paces = [secs(a) / ((a.get("distance_m") or 0) / 100.0) for a in swims if (a.get("distance_m") or 0) >= 300 and secs(a) > 0]
+    valid_swims = [a for a in swims if (a.get("distance_m") or 0) >= 400 and secs(a) > 0]
+    paces = [secs(a) / ((a.get("distance_m") or 0) / 100.0) for a in valid_swims]
     best_pace = min(paces) if paces else None
-    swim_vol = clamp(swim_m / (6000.0 * weeks) * 100, 0, 100)
-    swim_score = (0.7 * clamp(100 - (best_pace - 85) * 0.75, 20, 99) + 0.3 * swim_vol) if best_pace else 0.35 * swim_vol
+    avg_swim_pace = (
+        sum(secs(a) for a in valid_swims) / (sum((a.get("distance_m") or 0) for a in valid_swims) / 100.0)
+        if valid_swims
+        else None
+    )
+    eff_swim_pace = (0.55 * avg_swim_pace + 0.45 * best_pace) if (avg_swim_pace and best_pace) else best_pace
+    swim_vol = clamp(swim_m / (5500.0 * weeks) * 100, 0, 100)
+    swim_score = (0.7 * clamp(100 - (eff_swim_pace - 88) * 0.78, 20, 99) + 0.3 * swim_vol) if eff_swim_pace else 0.35 * swim_vol
 
     # Strength: sessions vs target and time vs 2 h/week
     n_target = max(1.0, strength_target_28d * window / 28.0)
@@ -158,9 +232,13 @@ def multisport_scores(
     index = int(round(clamp(0.45 * disc + 0.30 * engine + 0.25 * load, 1, 99)))
 
     pace_str = "--"
-    if best_pace:
+    if avg_swim_pace:
+        p = int(round(avg_swim_pace))
+        pace_str = f"{p // 60}:{p % 60:02d}"
+    elif best_pace:
         p = int(round(best_pace))
         pace_str = f"{p // 60}:{p % 60:02d}"
+    best_pace_str = f"{int(round(best_pace)) // 60}:{int(round(best_pace)) % 60:02d}" if best_pace else "--"
 
     return {
         "index": index,
@@ -175,6 +253,7 @@ def multisport_scores(
             "run_km": run_km,
             "ftp": ftp or "--",
             "swim_pace": pace_str,
+            "swim_best_pace": best_pace_str,
             "swim_km": swim_m / 1000.0,
             "strength_n": len(lifts),
         },
@@ -242,21 +321,26 @@ def build_dashboard_payload() -> Dict[str, Any]:
 
     latest = health_rows[-1]
     latest_date = latest["date"]
-    latest_dt = datetime.strptime(latest_date, "%Y-%m-%d")
+    latest_act_date = act_rows[0]["date"] if act_rows else latest_date
+    today_str_now = datetime.now().strftime("%Y-%m-%d")
+    latest_dt = datetime.strptime(max(latest_date, latest_act_date, today_str_now), "%Y-%m-%d")
+    ftp_for_pmc = float(profile.get("cycling_ftp") or profile.get("strava_ftp") or 0)
 
-    # Map daily TRIMP across history (last 150 days for accurate 90-day CTL/ATL warmup)
+    # Map daily TRIMP across history (420 days for accurate 90-day CTL/ATL warmup)
     trimp_by_date: Dict[str, float] = {}
     for a in act_rows:
         d = a["date"]
-        t_val = a.get("trimp")
-        if t_val is None:
-            t_val = compute_trimp(
-                a.get("duration_sec") or 0,
-                a.get("avg_hr"),
-                default_rhr,
-                max_hr,
-                a.get("category") or "other",
-            )
+        t_val = compute_trimp(
+            a.get("duration_sec") or 0,
+            a.get("avg_hr"),
+            default_rhr,
+            max_hr,
+            a.get("category") or "other",
+            avg_power=a.get("avg_power"),
+            cycling_ftp=ftp_for_pmc,
+        )
+        if a.get("trimp") is not None:
+            t_val = max(float(a["trimp"]), t_val)
         trimp_by_date[d] = trimp_by_date.get(d, 0.0) + float(t_val)
 
     # Seed initial CTL/ATL before warmup start
@@ -459,29 +543,67 @@ def build_dashboard_payload() -> Dict[str, Any]:
         r.get("vo2max_aw") is not None and int(r.get("is_demo") or 0) == 0 for r in health_rows
     )
     vo2max_garmin = float(latest.get("vo2max_garmin") or profile.get("vo2max_garmin", 52.6))
+    vo2max_cycling = float(profile.get("vo2max_cycling")) if profile.get("vo2max_cycling") else None
     vo2max_aw = float(latest.get("vo2max_aw") or profile.get("vo2max_aw", 57.2))
     primary_vo2max = vo2max_aw if (icloud_active or data_mode == "demo") else vo2max_garmin
-    cycling_ftp = profile.get("cycling_ftp")
-    lthr_bpm = int(latest.get("lthr_bpm") or profile.get("lthr_bpm", 164))
-    lt_pace_sec = int(latest.get("lt_pace_sec") or profile.get("lt_pace_sec", 283))
+    cycling_ftp = profile.get("cycling_ftp") or profile.get("strava_ftp")
+    strava_ftp = profile.get("strava_ftp")
+    lthr_bpm = int(latest.get("lthr_bpm") or profile.get("lthr_bpm", 168))
+    lt_pace_sec = int(latest.get("lt_pace_sec") or profile.get("lt_pace_sec", 263))
+    garmin_rp = profile.get("garmin_race_predictions") or {}
 
-    # Effective VDOT from recent running activities (last 42 days)
+    # Live Effective VDOT from recent 42-day Garmin + Strava running activities + Garmin Firstbeat + Lactate Threshold
+    rhr_live = float(rhr_b["current"] or default_rhr)
     cutoff_28d = (latest_dt - timedelta(days=27)).strftime("%Y-%m-%d")
-    cutoff_42d = (latest_dt - timedelta(days=42)).strftime("%Y-%m-%d")
+    cutoff_42d = (latest_dt - timedelta(days=41)).strftime("%Y-%m-%d")
+    cutoff_56d = (latest_dt - timedelta(days=55)).strftime("%Y-%m-%d")
+    cutoff_90d = (latest_dt - timedelta(days=89)).strftime("%Y-%m-%d")
+
     recent_runs = [
         a for a in act_rows
-        if a["category"] in ("running", "trail") and a["date"] >= cutoff_42d and (a.get("distance_m") or 0) >= 3000
+        if a["category"] in ("running", "trail") and a["date"] >= cutoff_42d and (a.get("distance_m") or 0) >= 3500
     ]
-    vdot_samples = [float(a["vdot_est"]) for a in recent_runs if a.get("vdot_est")]
-    effective_vdot = round(
-        float(profile.get("effective_vdot_override") or (statistics.mean(vdot_samples) if vdot_samples else 47.3)),
-        1,
+    vdot_samples: List[float] = []
+    for a in recent_runs:
+        dm = float(a.get("distance_m") or 0)
+        ms_s = float(a.get("moving_sec") or a.get("duration_sec") or 0)
+        is_tm = any(
+            k in f"{a.get('sport_type') or ''} {a.get('name') or ''}".lower()
+            for k in ("treadmill", "virtual", "indoor", "跑步机", "室内")
+        )
+        vc = estimate_run_vdot(dm, ms_s, a.get("avg_hr"), rhr_live, max_hr, is_treadmill=is_tm)
+        if vc:
+            vdot_samples.append(vc)
+
+    submax_vdot = None
+    if vdot_samples:
+        top_k = sorted(vdot_samples, reverse=True)[: max(1, min(4, (len(vdot_samples) + 1) // 2))]
+        submax_vdot = 0.6 * statistics.mean(top_k) + 0.4 * statistics.median(vdot_samples)
+
+    # Garmin Firstbeat 5K implied VDOT & Lactate Threshold (~1h race pace) implied VDOT
+    g5k_vdot = (
+        jack_daniels_vdot_from_race(5000.0, float(garmin_rp["5k"]))
+        if garmin_rp.get("5k")
+        else None
     )
+    lt_1h_dist = 3600.0 / max(180.0, float(lt_pace_sec)) * 1000.0 if lt_pace_sec else 0.0
+    lt_vdot = jack_daniels_vdot_from_race(lt_1h_dist, 3600.0) if lt_1h_dist > 5000 else None
+
+    vdot_parts: List[Tuple[float, float]] = []
+    if g5k_vdot:
+        vdot_parts.append((g5k_vdot, 0.55))
+    if submax_vdot:
+        vdot_parts.append((submax_vdot, 0.30 if g5k_vdot else 0.65))
+    if lt_vdot:
+        vdot_parts.append((lt_vdot, 0.15 if g5k_vdot else 0.35))
+    if vdot_parts:
+        w_sum = sum(w for _, w in vdot_parts)
+        effective_vdot = round(sum(v * w for v, w in vdot_parts) / w_sum, 1)
+    else:
+        effective_vdot = 47.3
+
     ef_samples = [float(a["ef"]) for a in recent_runs if a.get("ef")]
-    current_ef = round(
-        float(profile.get("current_ef_override") or (statistics.mean(ef_samples) if ef_samples else 1.379)),
-        3,
-    )
+    current_ef = round(statistics.mean(ef_samples), 3) if ef_samples else 1.350
 
     # 28-day strength & hill metrics
     acts_28d = [a for a in act_rows if a["date"] >= cutoff_28d]
@@ -496,9 +618,17 @@ def build_dashboard_payload() -> Dict[str, Any]:
 
     # ===== Multi-sport Index 运动指数 (跑步 · 骑行 · 游泳 · 力量 + 有氧引擎 + 体能储备) =====
     pmc_by_date = {p["date"]: p for p in pmc_series_all}
-    ftp_fallback = profile.get("cycling_ftp")
+    ftp_fallback = cycling_ftp
     cur_ms = multisport_scores(
-        act_rows, latest_dt, cur_pmc["ctl"], primary_vo2max, ftp_fallback, strength_target_28d
+        act_rows,
+        latest_dt,
+        cur_pmc["ctl"],
+        primary_vo2max,
+        ftp_fallback,
+        strength_target_28d,
+        rhr=rhr_live,
+        max_hr=max_hr,
+        vdot_anchor=effective_vdot,
     )
 
     # Rolling peak over the past 365 days (weekly windows)
@@ -510,7 +640,16 @@ def build_dashboard_payload() -> Dict[str, Any]:
         ctl_at = (pmc_by_date.get(end_dt.strftime("%Y-%m-%d")) or {}).get("ctl")
         if ctl_at is None:
             break
-        ms = multisport_scores(act_rows, end_dt, ctl_at, primary_vo2max, ftp_fallback, strength_target_28d)
+        ms = multisport_scores(
+            act_rows,
+            end_dt,
+            ctl_at,
+            primary_vo2max,
+            ftp_fallback,
+            strength_target_28d,
+            rhr=rhr_live,
+            max_hr=max_hr,
+        )
         if ms["sessions"] == 0:
             continue
         for k in SPORT_KEYS:
@@ -519,7 +658,7 @@ def build_dashboard_payload() -> Dict[str, Any]:
             peak_ms = ms
             peak_index_dt = end_dt
 
-    fitness_index = int(profile.get("fitness_index_override") or cur_ms["index"])
+    fitness_index = int(cur_ms["index"])
     peak_fitness_index = max(fitness_index, int(peak_ms["index"]))
     peak_year = peak_index_dt.strftime("%Y-%m") if peak_index_dt != latest_dt else "当前"
     peak_ratio_pct = int(round(fitness_index / max(1, peak_fitness_index) * 100))
@@ -543,13 +682,14 @@ def build_dashboard_payload() -> Dict[str, Any]:
         sport_tier = "基础建设"
 
     ms_meta = cur_ms["meta"]
+    ride_meta_extra = f" · 骑VO₂ {vo2max_cycling:.0f}" if vo2max_cycling else ""
     radar_axes = [
         {"key": "run", "label": "跑步", "color": "blue",
          "meta": f"VDOT {ms_meta['vdot']} · {ms_meta['run_km']:.0f}km"},
         {"key": "ride", "label": "骑行", "color": "green",
-         "meta": f"FTP {ms_meta['ftp']}W · {cur_ms['hours']['ride']:.1f}h"},
+         "meta": f"FTP {ms_meta['ftp']}W{ride_meta_extra} · {cur_ms['hours']['ride']:.1f}h"},
         {"key": "swim", "label": "游泳", "color": "blue",
-         "meta": f"{ms_meta['swim_pace']}/100m · {ms_meta['swim_km']:.1f}km"},
+         "meta": f"均{ms_meta['swim_pace']}/100m · {ms_meta['swim_km']:.1f}km"},
         {"key": "strength", "label": "力量", "color": "orange",
          "meta": f"{ms_meta['strength_n']} 次 · {cur_ms['hours']['strength']:.1f}h"},
     ]
@@ -557,22 +697,97 @@ def build_dashboard_payload() -> Dict[str, Any]:
         ax["current"] = int(round(cur_ms["scores"][ax["key"]]))
         ax["peak"] = int(round(peak_disc[ax["key"]]))
 
-    # Race predictions via Jack Daniels VDOT
+    # ===== Real-Time Race Predictions (Garmin Firstbeat × Garmin/Strava Volume & Endurance Calibration) =====
+    wk_run_km = round(ms_meta["run_km"] / 6.0, 1)
+    cross_h_wk = round((cur_ms["hours"]["ride"] + cur_ms["hours"]["swim"]) / 6.0, 1)
+    eff_wk_km = wk_run_km + min(12.0, cross_h_wk * 2.5)
+    runs_56d = [
+        a for a in act_rows
+        if a["category"] in ("running", "trail") and a["date"] >= cutoff_56d
+    ]
+    longest_run_km = round(max([float(a.get("distance_m") or 0) for a in runs_56d], default=10000.0) / 1000.0, 1)
+
+    # Scan recorded Garmin+Strava activities for best real completions (fallback when Garmin official PR not accepted)
+    all_real_runs = [
+        a for a in act_rows
+        if a["category"] in ("running", "trail") and int(a.get("is_demo") or 0) == 0 and (a.get("moving_sec") or a.get("duration_sec"))
+    ]
+
+    def _best_recorded_for_dist(min_m: float, target_m: float, max_m: float) -> Optional[Tuple[int, str]]:
+        cands = []
+        for a in all_real_runs:
+            dm = float(a.get("distance_m") or 0)
+            sec = float(a.get("moving_sec") or a.get("duration_sec") or 0)
+            if min_m <= dm <= max_m and sec > 0:
+                eq_sec = int(round(sec * (target_m / dm)))
+                if 150 <= (eq_sec / (target_m / 1000.0)) <= 600:
+                    cands.append((eq_sec, (a.get("date") or "")[:7]))
+        return min(cands, key=lambda x: x[0]) if cands else None
+
+    # Recent 90d actual full marathon benchmark (if athlete ran a real marathon recently)
+    recent_90d_fm = [
+        float(a.get("moving_sec") or a.get("duration_sec")) * (42195.0 / float(a["distance_m"]))
+        for a in all_real_runs
+        if a["date"] >= cutoff_90d and float(a.get("distance_m") or 0) >= 41800
+    ]
+    recent_fm_anchor = min(recent_90d_fm) if recent_90d_fm else None
+
+    # Freshness / acute fatigue micro-adjustment from TSB (-0.8% tapered fresh to +1.2% heavy fatigue)
+    tsb_adj = clamp(-cur_pmc["tsb"] * 0.0005, -0.008, 0.012)
+
+    endurance_mults = {
+        "5k": 1.0 + tsb_adj,
+        "10k": 1.0 + clamp((42.0 - eff_wk_km) / 42.0, 0.0, 0.65) * 0.036 + tsb_adj,
+        "hm": (
+            1.0
+            + clamp((56.0 - eff_wk_km) / 56.0, 0.0, 0.78) * 0.082
+            + clamp((19.0 - longest_run_km) / 19.0, 0.0, 0.55) * 0.030
+            + tsb_adj
+        ),
+        "fm": (
+            1.0
+            + clamp((76.0 - eff_wk_km) / 76.0, 0.0, 0.82) * 0.155
+            + clamp((30.0 - longest_run_km) / 30.0, 0.0, 0.70) * 0.055
+            + tsb_adj
+        ),
+    }
+
     race_specs = [
-        ("5k", "5K", 5000.0, "18:37 (2022-11)"),
-        ("10k", "10K", 10000.0, "39:45 (2022-10)"),
-        ("hm", "半马", 21097.5, "1:28:31 (2024-03)"),
-        ("fm", "全马", 42195.0, "3:07:49 (2024-03)"),
+        ("5k", "5K", 5000.0, 4850.0, 5500.0, "18:37 (2022-11)"),
+        ("10k", "10K", 10000.0, 9800.0, 10800.0, "39:45 (2022-10)"),
+        ("hm", "半马", 21097.5, 20800.0, 22500.0, "1:28:31 (2024-03)"),
+        ("fm", "全马", 42195.0, 41800.0, 43500.0, "3:07:49 (2024-03)"),
     ]
     race_predictions = []
-    for key, label, dist_m, fallback_pb in race_specs:
-        pred_sec = jack_daniels_predict_time(effective_vdot, dist_m)
+    for key, label, dist_m, rec_min_m, rec_max_m, fallback_pb in race_specs:
+        jd_base_sec = jack_daniels_predict_time(effective_vdot, dist_m)
+        model_sec = jd_base_sec * endurance_mults[key]
+        g_sec = float(garmin_rp[key]) if garmin_rp.get(key) else None
+
+        if key == "fm" and g_sec and recent_fm_anchor:
+            # Blend Garmin Firstbeat aerobic ceiling + Volume/Endurance model + recent 90d real marathon benchmark
+            pred_sec = 0.45 * g_sec + 0.30 * model_sec + 0.25 * (recent_fm_anchor * 0.985)
+        elif g_sec:
+            # Blend Garmin Firstbeat official prediction with live Garmin+Strava volume-calibrated model
+            w_g = {"5k": 0.65, "10k": 0.60, "hm": 0.55, "fm": 0.50}[key]
+            pred_sec = w_g * g_sec + (1.0 - w_g) * model_sec
+        else:
+            pred_sec = model_sec
+
         pace_sec = pred_sec / (dist_m / 1000.0)
         pb_info = pb_rows.get(key)
         if pb_info:
             pb_str = f"{format_race_time(pb_info['time_sec'])} ({pb_info.get('achieved_date') or ''})"
+            pb_label = "历史 PB"
         else:
-            pb_str = fallback_pb if data_mode == "demo" else "暂无官方 PB"
+            best_rec = _best_recorded_for_dist(rec_min_m, dist_m, rec_max_m)
+            if best_rec:
+                pb_str = f"{format_race_time(best_rec[0])} ({best_rec[1]})"
+                pb_label = "实测最佳"
+            else:
+                pb_str = fallback_pb if data_mode == "demo" else "暂无记录"
+                pb_label = "历史 PB"
+
         race_predictions.append(
             {
                 "key": key,
@@ -581,10 +796,17 @@ def build_dashboard_payload() -> Dict[str, Any]:
                 "predicted_time": format_race_time(pred_sec),
                 "predicted_sec": round(pred_sec),
                 "pace": f"{format_pace(pace_sec)}/km",
+                "garmin_pred": format_race_time(g_sec) if g_sec else None,
                 "pb": pb_str,
+                "pb_label": pb_label,
             }
         )
     pred_map = {r["key"]: r for r in race_predictions}
+    race_pred_basis = (
+        f"融合 Garmin Firstbeat ({garmin_rp.get('date') or latest_date}) · "
+        f"VO₂max {vo2max_garmin:.1f} / LTHR {lthr_bpm} ({format_pace(lt_pace_sec)}/km) · "
+        f"近6周跑量 {wk_run_km}km/周 + 骑游 {cross_h_wk}h/周耐力校准"
+    )
 
     # 14-day sleep history bars
     sleep_14d = []
@@ -1290,10 +1512,12 @@ def build_dashboard_payload() -> Dict[str, Any]:
                 "primary_vo2max": primary_vo2max,
                 "vo2max_aw": vo2max_aw,
                 "vo2max_garmin": vo2max_garmin,
+                "vo2max_cycling": vo2max_cycling,
                 "vo2max_percentile": "前 5%" if primary_vo2max >= 53 else "前 15%",
                 "lthr_bpm": lthr_bpm,
                 "lt_pace": format_pace(lt_pace_sec),
                 "cycling_ftp": cycling_ftp,
+                "strava_ftp": strava_ftp,
                 "strength_28d_count": strength_count_28d,
                 "strength_28d_min": strength_min_28d,
                 "strength_28d_target": strength_target_28d,
@@ -1311,6 +1535,7 @@ def build_dashboard_payload() -> Dict[str, Any]:
             "readiness_28d": readiness_28d,
             "pmc_90d": pmc_90d,
             "race_predictions": race_predictions,
+            "race_pred_basis": race_pred_basis,
         },
         "vitals_history": vitals_30d,
         "activities": formatted_activities,

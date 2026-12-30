@@ -14,7 +14,7 @@ import zipfile
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from .analytics import compute_trimp, jack_daniels_vdot_from_race
+from .analytics import compute_trimp, estimate_run_vdot, jack_daniels_vdot_from_race
 from .database import (
     DATA_DIR,
     clear_demo_data_if_real_present,
@@ -59,8 +59,17 @@ def get_local_lan_ip() -> str:
         return "127.0.0.1"
 
 
+def _garmin_connectapi(client: Any, path: str) -> Any:
+    """Compatible wrapper across garminconnect 0.2.x (client.garth.connectapi) and 0.3+ (client.connectapi)."""
+    if hasattr(client, "connectapi"):
+        return client.connectapi(path)
+    if hasattr(client, "garth") and hasattr(client.garth, "connectapi"):
+        return client.garth.connectapi(path)
+    raise AttributeError("Garmin client exposes neither connectapi nor garth.connectapi")
+
+
 # ============================================================================
-# 1. GARMIN CONNECT CONNECTOR (garminconnect 0.2.8 + garth 0.4.47 + Web MFA + Auto-Region)
+# 1. GARMIN CONNECT CONNECTOR (garminconnect + garth + Web MFA + Auto-Region)
 # ============================================================================
 class GarminConnector:
     @staticmethod
@@ -375,12 +384,20 @@ class GarminConnector:
             try:
                 tr_list = client.get_training_readiness(d_str)
                 if isinstance(tr_list, list) and tr_list:
-                    tr0 = tr_list[0]
+                    # For today (offset == 0), use most recent readiness entry; for historical days, prefer morning wake-up baseline
+                    if offset == 0:
+                        tr0 = tr_list[0]
+                    else:
+                        tr0 = next(
+                            (x for x in tr_list if x.get("inputContext") == "AFTER_WAKEUP_RESET" and x.get("score") is not None),
+                            tr_list[0],
+                        )
                     if tr0.get("score") is not None:
                         rec["readiness_score"] = int(tr0["score"])
                     if tr0.get("recoveryTime") is not None:
-                        rt = float(tr0["recoveryTime"])
-                        rec["recovery_hours"] = int(round(rt / 60.0)) if rt > 96 else int(round(rt))
+                        # Garmin training readiness recoveryTime is always reported in minutes
+                        rt_min = float(tr0["recoveryTime"])
+                        rec["recovery_hours"] = max(0, int(round(rt_min / 60.0)))
                 elif isinstance(tr_list, dict) and tr_list.get("score") is not None:
                     rec["readiness_score"] = int(tr_list["score"])
             except Exception:
@@ -409,6 +426,9 @@ class GarminConnector:
         profile = get_setting("athlete_profile", {}) or {}
         max_hr = float(profile.get("max_hr", 190))
         rhr_default = float(profile.get("resting_hr", 52))
+        # Remove any legacy static overrides so metrics always reflect live Garmin + Strava state
+        for stale_key in ("effective_vdot_override", "fitness_index_override", "current_ef_override"):
+            profile.pop(stale_key, None)
 
         try:
             full_name = client.get_full_name()
@@ -417,7 +437,25 @@ class GarminConnector:
         except Exception:
             pass
 
-        # Pull Garmin VO2max (scan recent days until a non-empty running maxMet record is found)
+        # Pull Garmin mostRecentVO2Max (Running + Cycling) via training status, with max_metrics fallback
+        try:
+            today_iso = datetime.now().strftime("%Y-%m-%d")
+            ts = client.get_training_status(today_iso) or {}
+            mr_vo2 = ts.get("mostRecentVO2Max") if isinstance(ts, dict) else None
+            if isinstance(mr_vo2, dict):
+                gen = mr_vo2.get("generic") or {}
+                if gen.get("vo2MaxPreciseValue") or gen.get("vo2MaxValue"):
+                    profile["vo2max_garmin"] = round(float(gen.get("vo2MaxPreciseValue") or gen.get("vo2MaxValue")), 1)
+                    if gen.get("calendarDate"):
+                        profile["vo2max_date"] = str(gen["calendarDate"])[:10]
+                cyc = mr_vo2.get("cycling") or {}
+                if cyc.get("vo2MaxPreciseValue") or cyc.get("vo2MaxValue"):
+                    profile["vo2max_cycling"] = round(float(cyc.get("vo2MaxPreciseValue") or cyc.get("vo2MaxValue")), 1)
+                    if cyc.get("calendarDate"):
+                        profile["vo2max_cycling_date"] = str(cyc["calendarDate"])[:10]
+        except Exception:
+            pass
+
         try:
             for d_off in (0, 1, 2, 3, 5, 7, 10, 14):
                 chk_iso = (datetime.now() - timedelta(days=d_off)).strftime("%Y-%m-%d")
@@ -425,14 +463,34 @@ class GarminConnector:
                 if isinstance(mm, list) and mm:
                     generic = mm[0].get("generic") or {}
                     v_garmin = generic.get("vo2MaxPreciseValue") or generic.get("vo2MaxValue")
+                    cyc = mm[0].get("cycling") or {}
+                    v_cyc = cyc.get("vo2MaxPreciseValue") or cyc.get("vo2MaxValue")
+                    if v_cyc and not profile.get("vo2max_cycling"):
+                        profile["vo2max_cycling"] = round(float(v_cyc), 1)
                     if v_garmin:
                         profile["vo2max_garmin"] = round(float(v_garmin), 1)
                         break
         except Exception:
             pass
 
+        # Pull Garmin Official Firstbeat Live Race Predictions (5K / 10K / Half / Full)
         try:
-            lthr_list = client.garth.connectapi("/biometric-service/biometric/latestLactateThreshold")
+            rp = client.get_race_predictions()
+            if isinstance(rp, list) and rp:
+                rp = rp[0]
+            if isinstance(rp, dict) and rp.get("time5K"):
+                profile["garmin_race_predictions"] = {
+                    "5k": int(round(float(rp["time5K"]))),
+                    "10k": int(round(float(rp["time10K"]))) if rp.get("time10K") else None,
+                    "hm": int(round(float(rp["timeHalfMarathon"]))) if rp.get("timeHalfMarathon") else None,
+                    "fm": int(round(float(rp["timeMarathon"]))) if rp.get("timeMarathon") else None,
+                    "date": str(rp.get("calendarDate") or datetime.now().strftime("%Y-%m-%d"))[:10],
+                }
+        except Exception:
+            pass
+
+        try:
+            lthr_list = _garmin_connectapi(client, "/biometric-service/biometric/latestLactateThreshold")
             if isinstance(lthr_list, list):
                 for item in lthr_list:
                     hr_val = item.get("hearRate") or item.get("heartRate")
@@ -449,7 +507,7 @@ class GarminConnector:
             pass
 
         try:
-            ftp_obj = client.garth.connectapi("/biometric-service/biometric/latestFunctionalThresholdPower/CYCLING")
+            ftp_obj = _garmin_connectapi(client, "/biometric-service/biometric/latestFunctionalThresholdPower/CYCLING")
             if isinstance(ftp_obj, dict) and ftp_obj.get("functionalThresholdPower"):
                 profile["cycling_ftp"] = int(round(float(ftp_obj["functionalThresholdPower"])))
         except Exception:
@@ -499,7 +557,7 @@ class GarminConnector:
             cal_workouts = []
             for cy, cm in months_to_fetch:
                 try:
-                    cal = client.garth.connectapi(f"/calendar-service/year/{cy}/month/{cm - 1}") or {}
+                    cal = _garmin_connectapi(client, f"/calendar-service/year/{cy}/month/{cm - 1}") or {}
                     for it in (cal.get("calendarItems") or []):
                         if it.get("itemType") == "workout" and it.get("date"):
                             if min_cal_date <= it["date"] <= max_cal_date:
@@ -601,7 +659,7 @@ class GarminConnector:
 
                     if wid:
                         try:
-                            wd = client.garth.connectapi(f"/workout-service/workout/{wid}") or {}
+                            wd = _garmin_connectapi(client, f"/workout-service/workout/{wid}") or {}
                             if wd.get("estimatedDurationInSecs"):
                                 dur_sec = int(round(float(wd["estimatedDurationInSecs"])))
                             if wd.get("estimatedDistanceInMeters"):
@@ -679,6 +737,18 @@ class GarminConnector:
                     pass
 
         fetched_records.sort(key=lambda r: r["date"])
+        if fetched_records:
+            # Stamp latest Garmin VO2max & Lactate Threshold onto today's health row as well
+            latest_rec = fetched_records[-1]
+            if profile.get("vo2max_garmin") and not latest_rec.get("vo2max_garmin"):
+                latest_rec["vo2max_garmin"] = float(profile["vo2max_garmin"])
+            if profile.get("lthr_bpm"):
+                latest_rec["lthr_bpm"] = int(profile["lthr_bpm"])
+            if profile.get("lt_pace_sec"):
+                latest_rec["lt_pace_sec"] = int(profile["lt_pace_sec"])
+            if latest_rec.get("rhr"):
+                profile["resting_hr"] = int(round(float(latest_rec["rhr"])))
+                set_setting("athlete_profile", profile)
         for rec in fetched_records:
             upsert_daily_health(rec)
 
@@ -688,6 +758,8 @@ class GarminConnector:
             progress_cb("正在拉取 Garmin 历史运动与训练负荷记录...")
         try:
             acts = client.get_activities(0, 160) or []
+            rhr_live = float(profile.get("resting_hr", rhr_default))
+            ftp_live = float(profile.get("cycling_ftp") or profile.get("strava_ftp") or 0)
             for a in acts:
                 act_id = str(a.get("activityId"))
                 start_local = a.get("startTimeLocal") or ""
@@ -696,6 +768,7 @@ class GarminConnector:
                 d_str = start_local[:10]
                 t_iso = start_local.replace(" ", "T")
                 type_key = ((a.get("activityType") or {}).get("typeKey")) or "other"
+                act_name = a.get("activityName") or type_key
                 cat = map_sport_category(type_key)
                 dur_sec = int(round(float(a.get("duration") or 0)))
                 mov_sec = int(round(float(a.get("movingDuration") or dur_sec)))
@@ -705,14 +778,14 @@ class GarminConnector:
                 pace_sec = (mov_sec / (dist_m / 1000.0)) if (dist_m > 100 and cat in ("running", "trail")) else None
                 speed_m_min = (dist_m / (mov_sec / 60.0)) if (dist_m > 100 and mov_sec > 0) else 0
                 ef = round(speed_m_min / avg_hr, 3) if (speed_m_min > 0 and avg_hr and avg_hr > 80) else None
-                trimp_val = compute_trimp(dur_sec, avg_hr, rhr_default, max_hr, cat)
-                vdot_est = None
-                if cat == "running" and dist_m >= 4000 and mov_sec > 0 and avg_hr and avg_hr > 130:
-                    hrr = max(0.55, min(0.98, (avg_hr - rhr_default) / max(40.0, max_hr - rhr_default)))
-                    eq_race_sec = mov_sec * (hrr / 0.90)
-                    vdot_raw = jack_daniels_vdot_from_race(dist_m, eq_race_sec)
-                    if 28 <= vdot_raw <= 80:
-                        vdot_est = vdot_raw
+                avg_pwr = float(a.get("normPower") or a.get("avgPower")) if (a.get("normPower") or a.get("avgPower")) else None
+                trimp_val = compute_trimp(dur_sec, avg_hr, rhr_live, max_hr, cat, avg_power=avg_pwr, cycling_ftp=ftp_live)
+                is_tm = any(k in f"{type_key} {act_name}".lower() for k in ("treadmill", "virtual", "indoor", "跑步机", "室内"))
+                vdot_est = (
+                    estimate_run_vdot(dist_m, mov_sec, avg_hr, rhr_live, max_hr, is_treadmill=is_tm)
+                    if cat in ("running", "trail")
+                    else None
+                )
 
                 upsert_activity(
                     {
@@ -721,7 +794,7 @@ class GarminConnector:
                         "external_id": act_id,
                         "start_time": t_iso,
                         "date": d_str,
-                        "name": a.get("activityName") or type_key,
+                        "name": act_name,
                         "sport_type": type_key,
                         "category": cat,
                         "duration_sec": dur_sec,
@@ -734,7 +807,7 @@ class GarminConnector:
                         "avg_cadence": float(a["averageRunningCadenceInStepsPerMinute"])
                         if a.get("averageRunningCadenceInStepsPerMinute")
                         else None,
-                        "avg_power": float(a["avgPower"]) if a.get("avgPower") else None,
+                        "avg_power": round(avg_pwr, 1) if avg_pwr else None,
                         "calories": int(a["calories"]) if a.get("calories") else None,
                         "trimp": trimp_val,
                         "aerobic_te": float(a["aerobicTrainingEffect"])
@@ -857,17 +930,16 @@ class StravaConnector:
         if not refresh_token or not cfg.get("client_id") or not cfg.get("client_secret"):
             raise RuntimeError("Strava 尚未完成 OAuth 授权或缺少有效 Access Token")
 
-        payload = urllib.parse.urlencode(
-            {
-                "client_id": cfg["client_id"],
-                "client_secret": cfg["client_secret"],
-                "grant_type": "refresh_token",
-                "refresh_token": refresh_token,
-            }
-        ).encode("utf-8")
-        req = urllib.request.Request(StravaConnector.TOKEN_URL, data=payload, method="POST")
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        payload = {
+            "client_id": cfg["client_id"],
+            "client_secret": cfg["client_secret"],
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+        }
+        import requests
+        resp = requests.post(StravaConnector.TOKEN_URL, data=payload, timeout=20)
+        resp.raise_for_status()
+        data = resp.json()
 
         update_source_info(
             "strava",
@@ -880,7 +952,11 @@ class StravaConnector:
         return data["access_token"]
 
     @staticmethod
-    def sync(manual_access_token: Optional[str] = None) -> Dict[str, Any]:
+    def sync(manual_access_token: Optional[str] = None, pages: int = 3) -> Dict[str, Any]:
+        import requests
+        from requests.adapters import HTTPAdapter
+        from urllib3.util.retry import Retry
+
         try:
             if manual_access_token and manual_access_token != "••••••••":
                 update_source_info(
@@ -889,18 +965,59 @@ class StravaConnector:
                     config_patch={"access_token": manual_access_token.strip()},
                 )
             token = StravaConnector._get_valid_token()
-            headers = {"Authorization": f"Bearer {token}"}
+            sess = requests.Session()
+            retry_cfg = Retry(
+                total=3,
+                backoff_factor=0.6,
+                status_forcelist=(429, 500, 502, 503, 504),
+                allowed_methods=("GET", "POST"),
+            )
+            sess.mount("https://", HTTPAdapter(max_retries=retry_cfg))
+            sess.headers.update({"Authorization": f"Bearer {token}", "User-Agent": "PULSE-Dashboard/2.0"})
 
             profile = get_setting("athlete_profile", {}) or {}
+            # Pull live Strava athlete FTP & weight if present
+            try:
+                ath_resp = sess.get(f"{StravaConnector.API_BASE}/athlete", timeout=15)
+                if ath_resp.ok:
+                    ath = ath_resp.json() or {}
+                    if ath.get("ftp"):
+                        profile["strava_ftp"] = int(round(float(ath["ftp"])))
+                        if not profile.get("cycling_ftp"):
+                            profile["cycling_ftp"] = profile["strava_ftp"]
+                    if ath.get("weight"):
+                        profile["strava_weight_kg"] = round(float(ath["weight"]), 1)
+                    set_setting("athlete_profile", profile)
+            except Exception:
+                pass
+
             max_hr = float(profile.get("max_hr", 190))
             rhr = float(profile.get("resting_hr", 52))
+            ftp_live = float(profile.get("cycling_ftp") or profile.get("strava_ftp") or 0)
 
             synced = 0
-            for page in (1, 2, 3):
-                url = f"{StravaConnector.API_BASE}/athlete/activities?per_page=100&page={page}"
-                req = urllib.request.Request(url, headers=headers)
-                with urllib.request.urlopen(req, timeout=25) as resp:
-                    items = json.loads(resp.read().decode("utf-8"))
+            per_page = 60
+            for page in range(1, pages + 1):
+                url = f"{StravaConnector.API_BASE}/athlete/activities?per_page={per_page}&page={page}"
+                items = None
+                last_err = None
+                for _attempt in range(3):
+                    try:
+                        r = sess.get(url, timeout=25)
+                        if r.status_code == 401:
+                            err = "Access Token 无效或缺少 activity:read_all 权限（请重新完成 Strava OAuth 授权）。"
+                            update_source_info("strava", status="error", last_error=err[:300])
+                            return {"ok": False, "error": f"Strava 同步失败: {err}"}
+                        r.raise_for_status()
+                        items = r.json()
+                        break
+                    except Exception as e_page:
+                        last_err = e_page
+                        time.sleep(0.7)
+                if items is None:
+                    if synced > 0:
+                        break
+                    raise RuntimeError(f"Strava API 请求中断: {last_err}")
                 if not items:
                     break
                 for a in items:
@@ -910,6 +1027,7 @@ class StravaConnector:
                         continue
                     d_str = start_local[:10]
                     sport_type = a.get("sport_type") or a.get("type") or "Run"
+                    act_name = a.get("name") or sport_type
                     cat = map_sport_category(sport_type)
                     dur_sec = int(a.get("elapsed_time") or a.get("moving_time") or 0)
                     mov_sec = int(a.get("moving_time") or dur_sec)
@@ -919,8 +1037,20 @@ class StravaConnector:
                     pace_sec = (mov_sec / (dist_m / 1000.0)) if (dist_m > 100 and cat in ("running", "trail")) else None
                     speed_m_min = (dist_m / (mov_sec / 60.0)) if (dist_m > 100 and mov_sec > 0) else 0
                     ef = round(speed_m_min / avg_hr, 3) if (speed_m_min > 0 and avg_hr and avg_hr > 80) else None
-                    trimp_val = float(a["suffer_score"]) if a.get("suffer_score") else compute_trimp(
-                        mov_sec, avg_hr, rhr, max_hr, cat
+                    avg_pwr = (
+                        float(a.get("weighted_average_watts") or a.get("average_watts"))
+                        if (a.get("weighted_average_watts") or a.get("average_watts"))
+                        else None
+                    )
+                    base_trimp = compute_trimp(mov_sec, avg_hr, rhr, max_hr, cat, avg_power=avg_pwr, cycling_ftp=ftp_live)
+                    trimp_val = max(float(a["suffer_score"]), base_trimp) if a.get("suffer_score") else base_trimp
+                    is_tm = bool(a.get("trainer")) or any(
+                        k in f"{sport_type} {act_name}".lower() for k in ("treadmill", "virtual", "indoor", "跑步机", "室内")
+                    )
+                    vdot_est = (
+                        estimate_run_vdot(dist_m, mov_sec, avg_hr, rhr, max_hr, is_treadmill=is_tm)
+                        if cat in ("running", "trail")
+                        else None
                     )
                     cad = (
                         float(a["average_cadence"]) * (2 if cat in ("running", "trail") and a["average_cadence"] < 110 else 1)
@@ -935,7 +1065,7 @@ class StravaConnector:
                             "external_id": sid,
                             "start_time": start_local,
                             "date": d_str,
-                            "name": a.get("name") or sport_type,
+                            "name": act_name,
                             "sport_type": sport_type,
                             "category": cat,
                             "duration_sec": dur_sec,
@@ -946,10 +1076,11 @@ class StravaConnector:
                             "max_hr": max_hr_a,
                             "avg_pace_sec": round(pace_sec, 1) if pace_sec else None,
                             "avg_cadence": cad,
-                            "avg_power": float(a["average_watts"]) if a.get("average_watts") else None,
+                            "avg_power": round(avg_pwr, 1) if avg_pwr else None,
                             "calories": int(round(float(a.get("kilojoules") or 0) * 0.239)) if a.get("kilojoules") else None,
                             "trimp": trimp_val,
                             "ef": ef,
+                            "vdot_est": vdot_est,
                             "is_demo": 0,
                         }
                     )
