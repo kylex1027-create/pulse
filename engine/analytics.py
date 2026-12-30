@@ -308,7 +308,6 @@ def build_dashboard_payload() -> Dict[str, Any]:
         for r in conn.execute("SELECT * FROM body_composition ORDER BY date ASC").fetchall()
     ]
     total_act_override = get_setting("total_activities_count", None)
-    feishu_reports_raw = get_setting("feishu_reports", {}) or {}
     conn.close()
 
     sources = get_all_sources(redact_secrets=True)
@@ -1140,73 +1139,6 @@ def build_dashboard_payload() -> Dict[str, Any]:
         tmr_titles = " / ".join(p["title"] for p in tomorrow_plan_list)
         tmr_hard_note = f"同时为明日计划「{tmr_titles}」留足恢复窗口。"
 
-    # Enrich & decompose Feishu Daily Report into (1) Training/Body Advice block & (2) Sleep Analysis block,
-    # while also providing the full archived daily_list for the Profile & Tracking tab
-    raw_daily_list = feishu_reports_raw.get("daily_list") or (
-        [feishu_reports_raw["daily"]] if feishu_reports_raw.get("daily") else []
-    )
-    feishu_daily_list: List[Dict[str, Any]] = []
-    for item_d in raw_daily_list:
-        d_copy = dict(item_d)
-        rep_d = d_copy.get("date") or today_iso_str
-        plans_for_rep = planned_by_date.get(rep_d, [])
-        if plans_for_rep:
-            plan_names = " + ".join(p["title"] for p in plans_for_rep)
-            d_copy["pulse_plan_note"] = f"看板当日课表：{plan_names}"
-            patched_actions = []
-            for act_line in (d_copy.get("actions") or []):
-                if "课表强度超出" in act_line or "暂无课表" in act_line:
-                    patched_actions.append(f"结合看板当日课表「{plan_names}」，按建议强度稳态执行，不额外叠课补量")
-                else:
-                    patched_actions.append(act_line)
-            d_copy["actions"] = patched_actions
-        feishu_daily_list.append(d_copy)
-
-    feishu_daily = feishu_daily_list[0] if feishu_daily_list else None
-    feishu_body_supplement = None
-    feishu_sleep_supplement = None
-    if feishu_daily:
-        all_dims = feishu_daily.get("score_dims") or []
-        sleep_dims = [d for d in all_dims if "睡眠" in (d.get("name") or "")]
-        body_dims = [d for d in all_dims if "睡眠" not in (d.get("name") or "")]
-
-        all_ins = feishu_daily.get("insights") or []
-        sleep_ins = [x for x in all_ins if any(k in x for k in ("睡眠", "短睡", "深睡", "入睡"))]
-        body_ins = [x for x in all_ins if x not in sleep_ins]
-        if not body_ins and all_ins:
-            body_ins = all_ins[-1:]
-
-        all_acts = feishu_daily.get("actions") or []
-        sleep_acts = [
-            x for x in all_acts
-            if any(k in x for k in ("睡眠", "上床", "入睡", "补觉")) and "课表" not in x
-        ]
-        body_acts = [x for x in all_acts if x not in sleep_acts]
-
-        load_note = ""
-        m_ld = re.search(r"(7\s*日累计负荷[^。]+。?)", feishu_daily.get("review_summary") or "")
-        if m_ld:
-            load_note = m_ld.group(1).strip()
-
-        feishu_body_supplement = {
-            "date": feishu_daily.get("date"),
-            "recovery_score": feishu_daily.get("recovery_score"),
-            "verdict_text": feishu_daily.get("verdict_text"),
-            "verdict_level": feishu_daily.get("verdict_level"),
-            "load_note": load_note,
-            "dims": body_dims,
-            "insights": body_ins,
-            "actions": body_acts,
-            "doc_url": feishu_daily.get("doc_url"),
-        }
-        feishu_sleep_supplement = {
-            "date": feishu_daily.get("date"),
-            "dims": sleep_dims,
-            "insights": sleep_ins,
-            "actions": sleep_acts,
-            "headline": feishu_daily.get("headline") if "睡" in (feishu_daily.get("headline") or "") else "",
-        }
-    feishu_weekly_list = feishu_reports_raw.get("weekly_list") or []
     # Check ALL completed workouts today (supports 1, 2, 3+ multi-sport sessions!)
     today_completed_raw = sorted(
         [a for a in act_rows if a["date"] == today_iso_str],
@@ -1319,8 +1251,6 @@ def build_dashboard_payload() -> Dict[str, Any]:
             "sleep_headline": sleep_headline,
             "sleep_stage_note": sleep_stage_note,
             "sleep_autonomic_note": sleep_autonomic_note,
-            "feishu_body": feishu_body_supplement,
-            "feishu_sleep": feishu_sleep_supplement,
         }
     else:
         if max_pain >= 5:
@@ -1354,8 +1284,6 @@ def build_dashboard_payload() -> Dict[str, Any]:
             "sleep_headline": sleep_headline,
             "sleep_stage_note": sleep_stage_note,
             "sleep_autonomic_note": sleep_autonomic_note,
-            "feishu_body": feishu_body_supplement,
-            "feishu_sleep": feishu_sleep_supplement,
         }
 
     injury_tracker = {
@@ -1631,12 +1559,4 @@ def build_dashboard_payload() -> Dict[str, Any]:
         },
         "vitals_history": vitals_30d,
         "activities": formatted_activities,
-        "feishu_daily_archive": {
-            "synced_at": feishu_reports_raw.get("synced_at"),
-            "reports": feishu_daily_list,
-        },
-        "feishu_weekly": {
-            "synced_at": feishu_reports_raw.get("synced_at"),
-            "reports": feishu_weekly_list,
-        },
     }

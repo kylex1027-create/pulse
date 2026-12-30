@@ -203,7 +203,7 @@ def init_db() -> None:
             conn.execute("ALTER TABLE planned_workouts ADD COLUMN steps_json TEXT DEFAULT '[]'")
 
         # Ensure default data_sources rows exist
-        for src in ("icloud", "garmin", "strava", "feishu"):
+        for src in ("icloud", "garmin", "strava"):
             conn.execute(
                 """
                 INSERT OR IGNORE INTO data_sources (source, enabled, status, config_json, stats_json)
