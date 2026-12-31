@@ -1046,6 +1046,381 @@ def build_dashboard_payload() -> Dict[str, Any]:
         for item in planned_by_date[d_iso]
     ][:6]
 
+    # ===== Native Multi-Week Training & Physiology Weekly Analysis (本周实时 + 近 4 周完整周报) =====
+    health_by_date = {r["date"]: r for r in health_rows}
+    real_acts_all = [a for a in act_rows if int(a.get("is_demo") or 0) == 0]
+
+    def _act_trimp(a: Dict[str, Any]) -> float:
+        calc_t = compute_trimp(
+            a.get("duration_sec") or 0,
+            a.get("avg_hr"),
+            default_rhr,
+            max_hr,
+            a.get("category") or "other",
+            avg_power=a.get("avg_power"),
+            cycling_ftp=ftp_for_pmc,
+        )
+        return max(float(a["trimp"]), calc_t) if a.get("trimp") is not None else calc_t
+
+    def _norm_cat(cat: str) -> str:
+        if cat in ("running", "trail"):
+            return "running"
+        if cat in ("cycling", "swimming", "strength"):
+            return cat
+        return "other"
+
+    def _summarize_one_week(w_mon: Any) -> Dict[str, Any]:
+        w_sun = w_mon + timedelta(days=6)
+        prev_mon = w_mon - timedelta(days=7)
+        prev_sun = w_mon - timedelta(days=1)
+        is_cur = w_mon == week_start
+        elapsed_days = max(1, min(7, (today_date - w_mon).days + 1)) if is_cur else 7
+        iso_y, iso_w, _ = w_mon.isocalendar()
+        wk_key = f"{iso_y}-W{iso_w:02d}"
+        span_lbl = f"{w_mon.strftime('%m/%d')}–{w_sun.strftime('%m/%d')}"
+
+        mon_s, sun_s = w_mon.strftime("%Y-%m-%d"), w_sun.strftime("%Y-%m-%d")
+        pmon_s, psun_s = prev_mon.strftime("%Y-%m-%d"), prev_sun.strftime("%Y-%m-%d")
+        prev_same_end_s = (prev_mon + timedelta(days=elapsed_days - 1)).strftime("%Y-%m-%d")
+
+        w_acts = [a for a in real_acts_all if mon_s <= a["date"] <= sun_s]
+        prev_full_acts = [a for a in real_acts_all if pmon_s <= a["date"] <= psun_s]
+        prev_cmp_acts = (
+            [a for a in real_acts_all if pmon_s <= a["date"] <= prev_same_end_s]
+            if is_cur and elapsed_days < 7
+            else prev_full_acts
+        )
+
+        tot_sec = sum(int(a.get("duration_sec") or 0) for a in w_acts)
+        tot_trimp = round(sum(_act_trimp(a) for a in w_acts), 0)
+        prev_cmp_sec = sum(int(a.get("duration_sec") or 0) for a in prev_cmp_acts)
+        prev_cmp_trimp = round(sum(_act_trimp(a) for a in prev_cmp_acts), 0)
+        prev_full_trimp = round(sum(_act_trimp(a) for a in prev_full_acts), 0)
+        prev_full_sec = sum(int(a.get("duration_sec") or 0) for a in prev_full_acts)
+
+        delta_min = int(round((tot_sec - prev_cmp_sec) / 60.0))
+        delta_trimp_pct = (
+            int(round((tot_trimp - prev_cmp_trimp) / prev_cmp_trimp * 100.0))
+            if prev_cmp_trimp > 15
+            else None
+        )
+        cmp_tag = f"较上周前{elapsed_days}天" if (is_cur and elapsed_days < 7) else "较上周"
+
+        # 4-sport structure
+        sp_defs = [
+            ("cycling", "骑行", "🚴"),
+            ("swimming", "游泳", "🏊"),
+            ("running", "跑步", "🏃"),
+            ("strength", "力量", "🏋️"),
+        ]
+        structure = []
+        aero_sec = 0
+        low_imp_sec = 0
+        run_km_wk = 0.0
+        strength_n_wk = 0
+        for sp_key, sp_cn, sp_ic in sp_defs:
+            sub = [a for a in w_acts if _norm_cat(a.get("category") or "") == sp_key]
+            s_sec = sum(int(a.get("duration_sec") or 0) for a in sub)
+            s_dist_m = sum(float(a.get("distance_m") or 0) for a in sub)
+            s_trimp = round(sum(_act_trimp(a) for a in sub), 0)
+            if sp_key in ("cycling", "swimming", "running"):
+                aero_sec += s_sec
+            if sp_key in ("cycling", "swimming"):
+                low_imp_sec += s_sec
+            if sp_key == "running":
+                run_km_wk = round(s_dist_m / 1000.0, 1)
+            if sp_key == "strength":
+                strength_n_wk = len(sub)
+
+            if sp_key == "swimming" and s_dist_m > 0:
+                dist_lbl = f"{int(round(s_dist_m)):,} m"
+            elif s_dist_m >= 100:
+                dist_lbl = f"{s_dist_m / 1000.0:.1f} km"
+            else:
+                dist_lbl = "—"
+
+            pct = int(round(s_trimp / tot_trimp * 100)) if tot_trimp > 0 else (
+                int(round(s_sec / tot_sec * 100)) if tot_sec > 0 else 0
+            )
+            structure.append(
+                {
+                    "key": sp_key,
+                    "sport": sp_cn,
+                    "icon": sp_ic,
+                    "sessions": len(sub),
+                    "duration": format_duration_hm(s_sec / 60.0) if s_sec > 0 else "0m",
+                    "distance": dist_lbl,
+                    "load": int(s_trimp),
+                    "pct": pct,
+                }
+            )
+        structure.sort(key=lambda x: (x["load"], x["pct"]), reverse=True)
+        wk_low_imp_pct = int(round(low_imp_sec / aero_sec * 100)) if aero_sec > 0 else 100
+
+        # Schedule completion matching
+        wk_plans = [
+            p
+            for idx_d in range(7)
+            for p in planned_by_date.get((w_mon + timedelta(days=idx_d)).strftime("%Y-%m-%d"), [])
+        ]
+        used_act_ids = set()
+        plan_items = []
+        done_n, missed_n, pending_n = 0, 0, 0
+        missed_details = []
+        pending_titles = []
+        for p in wk_plans:
+            p_cat = _norm_cat(p.get("category") or "")
+            p_date = p["date"]
+            # Exact day match first, then +/- 1 day within same week
+            matched = next(
+                (
+                    a for a in w_acts
+                    if a["id"] not in used_act_ids
+                    and a["date"] == p_date
+                    and _norm_cat(a.get("category") or "") == p_cat
+                ),
+                None,
+            )
+            if not matched:
+                p_dt_obj = datetime.strptime(p_date, "%Y-%m-%d").date()
+                matched = next(
+                    (
+                        a for a in w_acts
+                        if a["id"] not in used_act_ids
+                        and abs((datetime.strptime(a["date"], "%Y-%m-%d").date() - p_dt_obj).days) == 1
+                        and _norm_cat(a.get("category") or "") == p_cat
+                    ),
+                    None,
+                )
+            if matched:
+                used_act_ids.add(matched["id"])
+                st_code, st_txt = "done", "✅ 完成"
+                done_n += 1
+            elif p_date >= today_iso_str:
+                st_code, st_txt = "pending", "⏳ 待执行"
+                pending_n += 1
+                pending_titles.append(f"{p_date[5:]} {p['title']}")
+            else:
+                st_code, st_txt = "missed", "❌ 未做"
+                missed_n += 1
+                missed_details.append((p_date, p["title"]))
+            plan_items.append(
+                {
+                    "date": p_date[5:],
+                    "title": p["title"],
+                    "category": p_cat,
+                    "meta": " · ".join(
+                        x for x in [p.get("duration_label") or "", f"{p['distance_km']}km" if p.get("distance_km") else ""] if x
+                    ) or "计划课表",
+                    "status_code": st_code,
+                    "status": st_txt,
+                }
+            )
+
+        due_n = done_n + missed_n
+        comp_rate = int(round(done_n / due_n * 100)) if due_n > 0 else (100 if done_n > 0 else None)
+
+        # Vitals & Sleep averages for the week
+        w_h_rows = [health_by_date[d_s] for d_s in sorted(health_by_date.keys()) if mon_s <= d_s <= sun_s]
+        prev_h_rows = [health_by_date[d_s] for d_s in sorted(health_by_date.keys()) if pmon_s <= d_s <= psun_s]
+
+        def _avg_col(rows_l: List[Dict[str, Any]], col: str) -> Optional[float]:
+            vals = [float(x[col]) for x in rows_l if x.get(col) is not None]
+            return statistics.mean(vals) if vals else None
+
+        slp_mins = [float(x["sleep_total_min"]) for x in w_h_rows if x.get("sleep_total_min")]
+        avg_slp_h = round(statistics.mean(slp_mins) / 60.0, 1) if slp_mins else None
+        prev_slp_mins = [float(x["sleep_total_min"]) for x in prev_h_rows if x.get("sleep_total_min")]
+        prev_slp_h = round(statistics.mean(prev_slp_mins) / 60.0, 1) if prev_slp_mins else None
+        avg_slp_sc = int(round(_avg_col(w_h_rows, "sleep_score"))) if _avg_col(w_h_rows, "sleep_score") else None
+        avg_hrv = round(_avg_col(w_h_rows, "hrv_ms"), 1) if _avg_col(w_h_rows, "hrv_ms") else None
+        prev_hrv = round(_avg_col(prev_h_rows, "hrv_ms"), 1) if _avg_col(prev_h_rows, "hrv_ms") else None
+        avg_rhr = round(_avg_col(w_h_rows, "rhr"), 1) if _avg_col(w_h_rows, "rhr") else None
+        prev_rhr = round(_avg_col(prev_h_rows, "rhr"), 1) if _avg_col(prev_h_rows, "rhr") else None
+
+        # 7-Day Daily Matrix + detect max single-day load & short-sleep dips
+        cat_ic = {"running": "🏃", "trail": "⛰️", "cycling": "🚴", "swimming": "🏊", "strength": "🏋️"}
+        daily_rows = []
+        max_day_load = 0.0
+        max_day_lbl = ""
+        low_sleep_days = []
+        for idx_d in range(7):
+            d_obj = w_mon + timedelta(days=idx_d)
+            d_iso = d_obj.strftime("%Y-%m-%d")
+            d_lbl = f"{weekday_cn[idx_d]} {d_obj.strftime('%m-%d')}"
+            h_rec = health_by_date.get(d_iso) or {}
+            d_acts = [a for a in w_acts if a["date"] == d_iso]
+            d_load = round(sum(_act_trimp(a) for a in d_acts), 0)
+            if d_load > max_day_load:
+                max_day_load = d_load
+                max_day_lbl = weekday_cn[idx_d]
+
+            s_min = h_rec.get("sleep_total_min")
+            s_sc = h_rec.get("sleep_score")
+            if s_min:
+                sh = round(float(s_min) / 60.0, 1)
+                slp_cell = f"{sh}h" + (f" ({int(s_sc)})" if s_sc else "")
+                if sh < 5.8:
+                    low_sleep_days.append(f"{weekday_cn[idx_d]}({sh}h)")
+            else:
+                slp_cell = "—"
+
+            if d_acts:
+                act_cell = " + ".join(
+                    f"{cat_ic.get(a.get('category') or '', '🏅')}{format_duration_hm((a.get('duration_sec') or 0) / 60.0)}"
+                    for a in d_acts
+                )
+            elif d_obj > today_date:
+                p_cnt = len(planned_by_date.get(d_iso, []))
+                act_cell = f"待练 {p_cnt} 项" if p_cnt else "待定"
+            else:
+                act_cell = "休息"
+
+            daily_rows.append(
+                {
+                    "day": d_lbl,
+                    "is_today": d_iso == today_iso_str,
+                    "sleep": slp_cell,
+                    "hrv": f"{round(float(h_rec['hrv_ms']))}" if h_rec.get("hrv_ms") else "—",
+                    "rhr": f"{round(float(h_rec['rhr']))}" if h_rec.get("rhr") else "—",
+                    "train": act_cell,
+                    "load": int(d_load) if d_acts else ("—" if d_obj > today_date else 0),
+                }
+            )
+
+        # Synthesize 4 intelligent coaching insights & headline
+        dur_str = format_duration_hm(tot_sec / 60.0) if tot_sec > 0 else "0m"
+        if delta_trimp_pct is not None:
+            if delta_trimp_pct > 25:
+                load_verdict = f"{cmp_tag} +{delta_trimp_pct}%（增幅偏快，注意控制后续冲击防止过冲）"
+                badge_lvl, badge_txt = "amber", f"负荷偏高 +{delta_trimp_pct}%"
+            elif delta_trimp_pct < -20:
+                load_verdict = f"{cmp_tag} {delta_trimp_pct}%（处于主动减量与恢复窗口）"
+                badge_lvl, badge_txt = "blue", "减量恢复周"
+            else:
+                sign = "+" if delta_trimp_pct > 0 else ""
+                load_verdict = f"{cmp_tag} {sign}{delta_trimp_pct}%（稳居 ±20% 安全渐进带）"
+                badge_lvl, badge_txt = "green", f"负荷稳态 {sign}{delta_trimp_pct}%"
+        else:
+            load_verdict = "作为新周期基线平稳推进"
+            badge_lvl, badge_txt = "blue", "进行中" if is_cur else "周期复盘"
+
+        conc_note = ""
+        if tot_trimp > 100 and max_day_load / tot_trimp >= 0.48 and len(w_acts) >= 3:
+            conc_note = f"；其中{max_day_lbl}单日占总负荷 {int(round(max_day_load / tot_trimp * 100))}%，分布略集中"
+
+        ins_1 = (
+            f"负荷与容量：{'本周截至目前' if is_cur else '全周'}完成 {len(w_acts)} 次训练（总时长 {dur_str} · 总负荷 TRIMP {int(tot_trimp)}），"
+            f"{load_verdict}{conc_note}。"
+        )
+
+        active_sps = [s for s in structure if s["sessions"] > 0]
+        sp_mix_txt = "、".join(f"{s['sport']} {s['pct']}%" for s in active_sps) if active_sps else "暂无完赛记录"
+        str_tip = (
+            f"力量已落实 {strength_n_wk} 次，有助于稳定膝髋；"
+            if strength_n_wk >= 2
+            else (f"力量仅 {strength_n_wk} 次，建议补足核心与臀肌稳定训练；" if not is_cur or elapsed_days >= 5 else "")
+        )
+        ins_2 = (
+            f"专项结构与护膝：负荷分布为 {sp_mix_txt}。骑/游无冲击有氧占比 {wk_low_imp_pct}%（周跑量 {run_km_wk} km），"
+            f"{str_tip}{'无冲击占比高，对右膝骨髓水肿恢复非常友好。' if wk_low_imp_pct >= 60 else '跑步冲击占比偏高，注意跑一休一与次日右膝反应。'}"
+        )
+
+        if wk_plans:
+            comp_str = f"已到期课表完成 {done_n}/{due_n} 节（{comp_rate}%）" if due_n > 0 else f"本周已排 {len(wk_plans)} 节课表"
+            miss_reason = ""
+            if missed_details:
+                m_notes = []
+                for md_iso, m_title in missed_details[:2]:
+                    mh = health_by_date.get(md_iso) or {}
+                    mslp = round(float(mh["sleep_total_min"]) / 60.0, 1) if mh.get("sleep_total_min") else None
+                    mrdy = mh.get("readiness_score")
+                    if (mslp and mslp < 5.5) or (mrdy and int(mrdy) < 40):
+                        m_notes.append(f"{md_iso[5:]}「{m_title}」当日睡眠仅 {mslp or '--'}h，主动跳过属合理疲劳保护")
+                    else:
+                        m_notes.append(f"{md_iso[5:]}「{m_title}」未打卡")
+                miss_reason = "；" + "，".join(m_notes)
+            pend_note = f"；剩余待执行 {pending_n} 节（{'、'.join(pending_titles[:3])}{'等' if len(pending_titles) > 3 else ''}）" if pending_n else ""
+            ins_3 = f"课表兑现：{comp_str}{miss_reason}{pend_note}。"
+        else:
+            ins_3 = "课表兑现：该周未录入计划课表，以 Garmin + Strava 实测活动记录为准。"
+
+        slp_gap_txt = (
+            f"周均睡眠 {avg_slp_h}h（均分 {avg_slp_sc or '--'}），"
+            + ("已达 7h 恢复基准" if avg_slp_h >= 7.0 else f"距 7.0h 理想恢复线尚差 {round(7.0 - avg_slp_h, 1)}h")
+            if avg_slp_h
+            else "暂无完整睡眠记录"
+        )
+        dip_txt = f"（短睡低谷日：{'、'.join(low_sleep_days)}）" if low_sleep_days else ""
+        hrv_txt = f"，周均 HRV {avg_hrv} ms / RHR {avg_rhr} bpm" if (avg_hrv and avg_rhr) else ""
+        next_focus = (
+            "接下来大课前夜务必守住 7h+ 睡眠，长距离跑与骑行维持高步频/高踏频护膝。"
+            if is_cur and pending_n > 0
+            else "建议下阶段优先把周均睡眠拉回 7h+，并在无痛弧度内保持每周 1–2 次核心臀腿力量。"
+        )
+        ins_4 = f"恢复与行动焦点：{slp_gap_txt}{dip_txt}{hrv_txt}。{next_focus}"
+
+        if is_cur:
+            headline = f"本周进行中（第 {elapsed_days}/7 天）：已完成 {len(w_acts)} 练 · {dur_str}（TRIMP {int(tot_trimp)}），无冲击有氧占 {wk_low_imp_pct}%"
+        else:
+            headline = f"全周完成 {len(w_acts)} 练 · {dur_str}（TRIMP {int(tot_trimp)}），{load_verdict.split('（')[0]}，无冲击有氧占 {wk_low_imp_pct}%"
+
+        kpis = [
+            {
+                "label": "训练时长",
+                "val": dur_str,
+                "sub": f"{cmp_tag} {'+' if delta_min >= 0 else ''}{delta_min}m"
+                + (f" (上周全周 {format_duration_hm(prev_full_sec / 60.0)})" if is_cur and elapsed_days < 7 else ""),
+            },
+            {
+                "label": "训练负荷 TRIMP",
+                "val": f"{int(tot_trimp)}",
+                "sub": (f"{cmp_tag} {'+' if (delta_trimp_pct or 0) >= 0 else ''}{delta_trimp_pct}%" if delta_trimp_pct is not None else f"上周 {int(prev_full_trimp)}"),
+            },
+            {
+                "label": "课表执行率",
+                "val": f"{comp_rate}%" if comp_rate is not None else f"{len(w_acts)} 练",
+                "sub": f"已成 {done_n}/{due_n} · 待练 {pending_n}" if wk_plans else "自由训练周",
+            },
+            {
+                "label": "无冲击有氧占比",
+                "val": f"{wk_low_imp_pct}%",
+                "sub": f"跑量 {run_km_wk}km · 力量 {strength_n_wk}次",
+            },
+            {
+                "label": "周均睡眠",
+                "val": f"{avg_slp_h}h" if avg_slp_h else "—",
+                "sub": f"均分 {avg_slp_sc or '--'}" + (f" · 上周 {prev_slp_h}h" if prev_slp_h else ""),
+            },
+            {
+                "label": "周均 HRV / RHR",
+                "val": f"{avg_hrv or '--'} ms",
+                "sub": f"RHR {avg_rhr or '--'} bpm" + (f" (上周 {prev_hrv or '--'}ms)" if prev_hrv else ""),
+            },
+        ]
+
+        return {
+            "week_key": wk_key,
+            "date_span": span_lbl,
+            "is_current": is_cur,
+            "tab_label": f"本周 {span_lbl}" if is_cur else (f"上周 {span_lbl}" if w_mon == week_start - timedelta(days=7) else f"{wk_key[5:]} ({span_lbl})"),
+            "badge_text": badge_txt,
+            "badge_level": badge_lvl,
+            "headline": headline,
+            "kpis": kpis,
+            "structure": structure,
+            "daily_rows": daily_rows,
+            "plan_items": plan_items,
+            "insights": [ins_1, ins_2, ins_3, ins_4],
+        }
+
+    weekly_reports_list = [_summarize_one_week(week_start - timedelta(days=7 * w_off)) for w_off in range(5)]
+    default_wk_idx = 0 if (len([a for a in real_acts_all if a["date"] >= week_start.strftime("%Y-%m-%d")]) >= 2 or today_date.weekday() >= 2) else 1
+    weekly_analysis = {
+        "default_week_key": weekly_reports_list[default_wk_idx]["week_key"],
+        "weeks": weekly_reports_list,
+    }
+
     strength_gap = max(0, strength_target_28d - strength_count_28d)
 
     # ===== Bilateral Knee & Injury Real-Time Load Guardrail =====
@@ -1130,6 +1505,13 @@ def build_dashboard_payload() -> Dict[str, Any]:
     else:
         body_verdict = f"夜间 HRV {hrv_b['current']:.0f} ms 明显低于个人基线（{hrv_b['baseline']:.0f} ms），实时精力储备 {energy_bank}%、准备指数 {readiness_score}，交感神经疲劳尚未完全消退。"
 
+    # Load latest structured physical exam profile (2026-12-30+) for dynamic training & recovery guardrails
+    try:
+        medical_checkup = json.loads(get_setting("medical_checkup") or "{}")
+    except Exception:
+        medical_checkup = {}
+    mc_flags = medical_checkup.get("flags") or {}
+
     today_plan_list = planned_by_date.get(today_iso_str, [])
     tomorrow_iso_str = (today_date + timedelta(days=1)).strftime("%Y-%m-%d")
     tomorrow_plan_list = planned_by_date.get(tomorrow_iso_str, [])
@@ -1144,6 +1526,21 @@ def build_dashboard_payload() -> Dict[str, Any]:
         [a for a in act_rows if a["date"] == today_iso_str],
         key=lambda x: x.get("start_time") or "",
     )
+
+    # Build dynamic medical-report-grounded coaching reminder for today
+    today_cats = {a.get("category") for a in today_completed_raw} | {p.get("category") for p in today_plan_list}
+    med_notes: List[str] = []
+    if mc_flags.get("wbc_low") and (sleep_total < 360 or readiness_score < 58 or sum(float(a.get("trimp") or 0) for a in today_completed_raw) >= 150):
+        med_notes.append(f"免疫护栏：体检白细胞({mc_flags.get('wbc_val', 3.37)})/中性粒({mc_flags.get('neut_val', 1.73)})偏低，低睡或大负荷后切忌连续硬顶高强度，防上呼吸道感染")
+    if "cycling" in today_cats and (mc_flags.get("cervical_calcification") or mc_flags.get("prostate_calcification")):
+        med_notes.append("骑行防护：结合项韧带钙化与前列腺钙化灶，每15–20分钟抬头放松颈部并起身摇车减压")
+    if "swimming" in today_cats and mc_flags.get("rhinitis_pharyngitis"):
+        med_notes.append("泳后养护：合并变应性鼻炎/慢性咽炎，游后建议生理盐水洗鼻减轻氯水刺激")
+    if ("running" in today_cats or "trail" in today_cats) and (mc_flags.get("ibil_high") or mc_flags.get("rhinitis_pharyngitis")):
+        med_notes.append("冬跑补水：间接胆红素17.0↑提示避免长时间空腹硬跑并保证补水，冷空气下注意护咽")
+    if not med_notes and medical_checkup:
+        med_notes.append("2026-12-30体检基线已接入：心肺/糖脂代谢优秀，优先跟进甲状腺左叶4a结节(10.3×7.3mm)三甲复查及血常规2–4周复查")
+    daily_medical_note = "；".join(med_notes[:2]) + "。" if med_notes else ""
 
     if today_completed_raw:
         cat_icon_map = {"running": "🏃", "trail": "⛰️", "cycling": "🚴", "swimming": "🏊", "strength": "🏋️", "walking": "🚶"}
@@ -1251,6 +1648,7 @@ def build_dashboard_payload() -> Dict[str, Any]:
             "sleep_headline": sleep_headline,
             "sleep_stage_note": sleep_stage_note,
             "sleep_autonomic_note": sleep_autonomic_note,
+            "medical_note": daily_medical_note,
         }
     else:
         if max_pain >= 5:
@@ -1284,6 +1682,7 @@ def build_dashboard_payload() -> Dict[str, Any]:
             "sleep_headline": sleep_headline,
             "sleep_stage_note": sleep_stage_note,
             "sleep_autonomic_note": sleep_autonomic_note,
+            "medical_note": daily_medical_note,
         }
 
     injury_tracker = {
@@ -1382,6 +1781,8 @@ def build_dashboard_payload() -> Dict[str, Any]:
             "profile": profile,
         },
         "overview": {
+            "weekly_analysis": weekly_analysis,
+            "medical_checkup": medical_checkup,
             "body_composition": body_comp_payload,
             "daily_brief": daily_brief,
             "tech_focus": tech_focus_list,

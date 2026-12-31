@@ -663,8 +663,10 @@ function renderAll(data) {
   // 9. Weekly Training Calendar (Garmin Calendar + Completed)
   renderWeeklyCalendar(overview.training_calendar);
 
-  // 10. Daily Sleep, Body Status & Intensity Advice + Half-Size Bilateral Knee Tracker
+  // 10. Daily Sleep, Body Status & Intensity Advice + Weekly Analysis + Medical Checkup + Knee Tracker
   renderDailyBrief(overview.daily_brief);
+  renderWeeklyAnalysis(overview.weekly_analysis);
+  renderMedicalCheckup(overview.medical_checkup);
   renderInjuryTracker(overview.injury_tracker);
 
   // 11. Recent Technical Focus Cues & Body Composition Scale Trend
@@ -992,6 +994,10 @@ function renderDailyBrief(brief) {
   pill.className = `pill ${pCls}`;
   pill.textContent = brief.intensity_tag || "训练建议";
 
+  const medNoteHtml = brief.medical_note
+    ? `<div class="brief-medical-note"><strong>🩺 体检基线联动：</strong>${brief.medical_note}</div>`
+    : "";
+
   if (brief.mode === "completed_review" && (brief.completed_reviews || []).length > 0) {
     const itemsHtml = brief.completed_reviews.map((r, i) => `
       <div class="completed-review-item">
@@ -1009,6 +1015,7 @@ function renderDailyBrief(brief) {
       <div class="brief-advice-box lvl-${brief.intensity_level || "green"}">
         <strong>综合点评与晚间恢复：</strong>${brief.intensity_advice}
       </div>
+      ${medNoteHtml}
     `;
   } else {
     box.innerHTML = `
@@ -1016,6 +1023,7 @@ function renderDailyBrief(brief) {
       <div class="brief-advice-box lvl-${brief.intensity_level || "amber"}">
         <strong>今日训练强度建议：</strong>${brief.intensity_advice}
       </div>
+      ${medNoteHtml}
     `;
   }
 
@@ -1035,6 +1043,213 @@ function renderDailyBrief(brief) {
       </div>
     `;
   }
+}
+
+function renderWeeklyAnalysis(wa) {
+  const el = $("weeklyAnalysisSection");
+  if (!el) return;
+  const weeks = wa?.weeks || [];
+  if (!weeks.length) {
+    el.classList.add("hidden");
+    return;
+  }
+  el.classList.remove("hidden");
+
+  if (!STATE.selectedWeekKey || !weeks.some((w) => w.week_key === STATE.selectedWeekKey)) {
+    STATE.selectedWeekKey = wa.default_week_key || weeks[0].week_key;
+  }
+  const wk = weeks.find((w) => w.week_key === STATE.selectedWeekKey) || weeks[0];
+  const badgeCls = wk.badge_level === "green"
+    ? "pill-green-soft"
+    : wk.badge_level === "amber"
+      ? "pill-amber-soft"
+      : wk.badge_level === "red"
+        ? "pill-red-soft"
+        : "pill-blue-soft";
+
+  const spColors = {
+    cycling: "#0284c7",
+    running: "#10b981",
+    swimming: "#6366f1",
+    strength: "#f59e0b",
+  };
+
+  const tabsHtml = weeks.map((w) => `
+    <button class="filter-pill ${w.week_key === wk.week_key ? "active" : ""}" data-wa-week="${w.week_key}" style="padding:3px 10px;font-size:11.5px">${w.tab_label}</button>
+  `).join("");
+
+  const kpisHtml = (wk.kpis || []).map((k) => `
+    <div class="wa-kpi-box">
+      <div class="wa-kpi-label">${k.label}</div>
+      <div class="wa-kpi-val">${k.val}</div>
+      <div class="wa-kpi-sub">${k.sub}</div>
+    </div>
+  `).join("");
+
+  const barSegs = (wk.structure || []).filter((s) => s.pct > 0).map((s) => `
+    <div style="width:${s.pct}%;background:${spColors[s.key] || "#94a3b8"}" title="${s.sport} ${s.pct}%"></div>
+  `).join("");
+
+  const structRows = (wk.structure || []).map((s) => `
+    <div class="wa-struct-row">
+      <span><i class="dot" style="background:${spColors[s.key] || "#94a3b8"};display:inline-block;margin-right:6px"></i>${s.icon} ${s.sport}</span>
+      <span class="muted-meta">${s.sessions}次 · ${s.duration} · ${s.distance}</span>
+      <strong>${s.pct}% <small style="font-weight:400;color:var(--text-muted)">(${s.load})</small></strong>
+    </div>
+  `).join("");
+
+  const dailyRowsHtml = (wk.daily_rows || []).map((r) => `
+    <tr${r.is_today ? ' style="background:rgba(2,132,199,0.08);font-weight:600"' : ""}>
+      <td>${r.day}</td>
+      <td>${r.sleep}</td>
+      <td>${r.hrv} / ${r.rhr}</td>
+      <td>${r.train}</td>
+      <td>${r.load}</td>
+    </tr>
+  `).join("");
+
+  const insightsHtml = (wk.insights || []).map((txt) => {
+    const parts = txt.split("：");
+    const lead = parts.length > 1 ? `<strong>${parts[0]}：</strong>${parts.slice(1).join("：")}` : txt;
+    return `<div class="wa-insight-item">${lead}</div>`;
+  }).join("");
+
+  const planHtml = (wk.plan_items || []).length
+    ? `
+      <details class="wa-plan-details">
+        <summary>展开本周课表执行明细（${wk.plan_items.length} 节）</summary>
+        <div class="wa-plan-list">
+          ${wk.plan_items.map((p) => `
+            <div class="wa-plan-chip">
+              <span>${p.status}</span> · <strong>${p.date} ${p.title}</strong>
+              <span class="muted-meta"> (${p.meta})</span>
+            </div>
+          `).join("")}
+        </div>
+      </details>
+    `
+    : "";
+
+  el.innerHTML = `
+    <div class="card-head-between mb-10" style="flex-wrap:wrap;gap:10px">
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <div class="section-label">
+          <span class="dot dot-indigo"></span>
+          <span>周报分析 · PULSE 智能复盘</span>
+        </div>
+        <div class="filter-pills">${tabsHtml}</div>
+      </div>
+      <span class="pill ${badgeCls}">${wk.badge_text}</span>
+    </div>
+    <p class="wa-headline">${wk.headline}</p>
+    <div class="wa-kpi-grid">${kpisHtml}</div>
+    <div class="wa-split-grid">
+      <div class="wa-panel">
+        <div class="wa-panel-title">四项负荷结构 (TRIMP 占比)</div>
+        <div class="wa-stacked-bar">${barSegs || '<div style="width:100%;background:var(--border-subtle)"></div>'}</div>
+        <div class="wa-struct-list">${structRows}</div>
+        ${planHtml}
+      </div>
+      <div class="wa-panel" style="overflow-x:auto">
+        <div class="wa-panel-title">7 日恢复与训练矩阵</div>
+        <table class="wa-daily-table">
+          <thead>
+            <tr><th>日期</th><th>睡眠</th><th>HRV/RHR</th><th>训练</th><th>TRIMP</th></tr>
+          </thead>
+          <tbody>${dailyRowsHtml}</tbody>
+        </table>
+      </div>
+    </div>
+    <div class="wa-insights-grid">${insightsHtml}</div>
+  `;
+
+  el.querySelectorAll("[data-wa-week]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      STATE.selectedWeekKey = btn.dataset.waWeek;
+      renderWeeklyAnalysis(wa);
+    });
+  });
+}
+
+function renderMedicalCheckup(mc) {
+  const el = $("medicalCheckupSection");
+  if (!el) return;
+  if (!mc || !mc.exam_date) {
+    el.classList.add("hidden");
+    return;
+  }
+  el.classList.remove("hidden");
+
+  const badgeCls = mc.summary_level === "red"
+    ? "pill-red-soft"
+    : mc.summary_level === "green"
+      ? "pill-green-soft"
+      : "pill-amber-soft";
+
+  const metricsHtml = (mc.key_metrics || []).map((m) => `
+    <div class="mc-metric-tile status-${m.status || "good"}">
+      <div class="mc-metric-label">${m.label}</div>
+      <div class="mc-metric-val">${m.val}</div>
+      <div class="mc-metric-sub">${m.sub}</div>
+    </div>
+  `).join("");
+
+  const followupsHtml = (mc.followups || []).map((f) => {
+    const pCls = f.level === "red"
+      ? "pill-red-soft"
+      : f.level === "amber"
+        ? "pill-amber-soft"
+        : f.level === "green"
+          ? "pill-green-soft"
+          : "pill-blue-soft";
+    return `
+      <div class="mc-followup-item">
+        <div class="mc-followup-head">
+          <strong>${f.title}</strong>
+          <span class="pill ${pCls}" style="font-size:10.5px;padding:1px 8px">${f.priority}</span>
+        </div>
+        <div>${f.action}</div>
+      </div>
+    `;
+  }).join("");
+
+  const guardrailsHtml = (mc.training_guardrails || []).map((g) => {
+    const pCls = g.level === "amber"
+      ? "pill-amber-soft"
+      : g.level === "green"
+        ? "pill-green-soft"
+        : "pill-blue-soft";
+    return `
+      <div class="mc-guard-item">
+        <div class="mc-followup-head">
+          <span class="pill ${pCls}" style="font-size:10.5px;padding:1px 8px">${g.tag}</span>
+        </div>
+        <div>${g.text}</div>
+      </div>
+    `;
+  }).join("");
+
+  el.innerHTML = `
+    <div class="card-head-between mb-10" style="flex-wrap:wrap;gap:8px">
+      <div class="section-label">
+        <span class="dot dot-red" style="background:#ef4444"></span>
+        <span>全面体检健康档案 · ${mc.exam_date}（${mc.institution || "体检中心"}）</span>
+      </div>
+      <span class="pill ${badgeCls}">${mc.summary_badge || "已同步基线"}</span>
+    </div>
+    <p class="mc-summary">${mc.summary_text || ""}</p>
+    <div class="mc-metrics-grid">${metricsHtml}</div>
+    <div class="mc-two-col">
+      <div>
+        <div class="wa-panel-title">📋 分级就医与随访清单</div>
+        <div class="mc-list">${followupsHtml}</div>
+      </div>
+      <div>
+        <div class="wa-panel-title">🏋️ 基于体检报告的日常训练护栏（已联动每日建议）</div>
+        <div class="mc-list">${guardrailsHtml}</div>
+      </div>
+    </div>
+  `;
 }
 
 function renderInjuryTracker(tracker) {

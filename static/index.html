@@ -205,6 +205,9 @@
         </article>
       </div>
 
+      <!-- Row 1.5: PULSE Native Weekly Report Analysis (周报分析栏目) -->
+      <article id="weeklyAnalysisSection" class="card weekly-analysis-card"></article>
+
       <!-- Row 1.6: Recent Technical Focus Cues (近期技术重点 · 游泳首发) -->
       <article class="card tech-focus-card">
         <div class="card-head-between mb-10">
@@ -316,166 +319,17 @@
         </article>
       </div>
 
-      <!-- Row 3: Health Monitor Vitals Radar & Sleep Architecture -->
-      <div class="grid-bottom-split">
-        <!-- Left: Health Monitor 14-day Baseline -->
-        <article class="card">
-          <div class="card-head-between mb-14">
-            <div class="section-label">
-              <span class="dot dot-green"></span>
-              <span>Health Monitor 体征雷达 (对照 14 天个人基线)</span>
-            </div>
-            <span class="muted-meta" id="vitalsWindowText">基线窗口 14 晚</span>
+      <!-- Quick Bridge to Vitals & Recovery Tab -->
+      <article class="card overview-vitals-bridge">
+        <div class="card-head-between" style="flex-wrap:wrap;gap:10px">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <span class="dot dot-green"></span>
+            <strong>体征基线 · 睡眠结构 · 2026-12-30 体检档案 · 双膝监控与体脂趋势</strong>
+            <span class="muted-meta">已归档至「体征与恢复」频道，保持总览聚焦实时状态与周报复盘</span>
           </div>
-          <div id="vitalsRadarGrid" class="vitals-grid-6"></div>
-        </article>
-
-        <!-- Right: Last Night Sleep Structure -->
-        <article class="card sleep-struct-card">
-          <div class="card-head-between mb-10">
-            <div class="section-label">
-              <span class="dot dot-indigo"></span>
-              <span id="sleepStructTitle">昨晚睡眠结构 (-- 醒来)</span>
-            </div>
-            <span class="muted-meta" id="sleepEfficiencyMeta">效率 --% · 起身 -- min</span>
-          </div>
-
-          <div class="sleep-hero-row">
-            <div class="sleep-big-dur" id="sleepBigDur">--h --m</div>
-            <span class="pill pill-indigo-soft" id="sleepWindowPill">00:32 → 07:30</span>
-          </div>
-
-          <div id="sleepStackedBar" class="sleep-stacked-bar"></div>
-
-          <div class="sleep-stage-boxes">
-            <div class="sleep-stage-box">
-              <span class="stage-name"><i class="dot dot-deep"></i>深睡</span>
-              <strong id="stageDeep">--m</strong>
-            </div>
-            <div class="sleep-stage-box">
-              <span class="stage-name"><i class="dot dot-core"></i>核心</span>
-              <strong id="stageCore">--m</strong>
-            </div>
-            <div class="sleep-stage-box">
-              <span class="stage-name"><i class="dot dot-rem"></i>REM</span>
-              <strong id="stageRem">--m</strong>
-            </div>
-            <div class="sleep-stage-box">
-              <span class="stage-name"><i class="dot dot-awake"></i>清醒</span>
-              <strong id="stageAwake">--m</strong>
-            </div>
-          </div>
-
-          <div class="sleep-14d-chart-wrap" id="sleep14dChart"></div>
-        </article>
-      </div>
-
-      <!-- Bottom Row (最下面 · 半宽尺寸 + 上下拉宽舒展排版): Body & Bilateral Knee Injury Status -->
-      <div class="injury-bottom-wrap">
-        <article class="card injury-half-card roomy-injury-bottom">
-          <div class="card-head-between mb-12">
-            <div class="section-label">
-              <span class="dot dot-orange"></span>
-              <span>身体与伤病追踪 · 双膝监控</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:8px">
-              <span id="injuryVerdictPill" class="pill pill-green-soft">冲击平稳</span>
-              <button id="btnToggleInjuryLog" class="ghost-pill-btn" style="padding:4px 11px;font-size:11.5px">打卡 / 更新核磁</button>
-            </div>
-          </div>
-
-          <div id="injuryCardsGrid" class="injury-half-body"></div>
-
-          <!-- Collapsible Quick Check-in & MRI Editor -->
-          <div id="injuryEditorDrawer" class="injury-drawer hidden">
-            <div class="injury-form-box mb-6">
-              <h4>今日双膝体感打卡</h4>
-              <div class="injury-inline-fields">
-                <label>左膝痛(0-10) <input type="number" id="injLeftPain" min="0" max="10" value="2" /></label>
-                <label>右膝痛(0-10) <input type="number" id="injRightPain" min="0" max="10" value="2" /></label>
-                <label>积液/肿胀
-                  <select id="injSwelling"><option value="无">无</option><option value="轻微">轻微</option><option value="明显">明显</option></select>
-                </label>
-                <label>晨僵
-                  <select id="injStiffness"><option value="无">无</option><option value="轻微">轻微</option><option value="明显">明显</option></select>
-                </label>
-                <label style="flex-direction:row;align-items:center;gap:5px;padding-top:14px">
-                  <input type="checkbox" id="injRehabDone" style="width:auto" /> 已做护膝激活
-                </label>
-              </div>
-              <div class="copy-row mt-6">
-                <input type="text" id="injNote" placeholder="跑/骑后反应备注..." />
-                <button id="btnSaveInjuryLog" class="primary-btn" style="padding:6px 12px">保存</button>
-              </div>
-            </div>
-
-            <div class="injury-form-box">
-              <h4>双膝核磁 (MRI) 摘要维护</h4>
-              <div class="injury-mri-edit-grid">
-                <div>
-                  <input type="text" id="mriLeftTag" placeholder="左膝状态标签" class="mb-6" />
-                  <textarea id="mriLeftDiag" rows="2" placeholder="左膝 MRI 结论..."></textarea>
-                </div>
-                <div>
-                  <input type="text" id="mriRightTag" placeholder="右膝状态标签" class="mb-6" />
-                  <textarea id="mriRightDiag" rows="2" placeholder="右膝 MRI 结论..."></textarea>
-                </div>
-              </div>
-              <div style="display:flex;justify-content:flex-end;margin-top:6px">
-                <button id="btnSaveMriProfile" class="secondary-btn" style="padding:5px 11px">更新核磁</button>
-              </div>
-            </div>
-          </div>
-        </article>
-
-        <!-- Right 50% Bottom Card: Body Composition & Scale Trend Tracker -->
-        <article class="card roomy-injury-bottom">
-          <div class="card-head-between mb-10">
-            <div class="section-label">
-              <span class="dot dot-sky"></span>
-              <span>体脂秤与身体成分趋势</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-              <span id="bcTopPill" class="pill pill-green-soft">--</span>
-              <button id="btnToggleBcAdd" class="ghost-pill-btn" style="padding:4px 10px;font-size:11.5px">+ 记录称重</button>
-            </div>
-          </div>
-
-          <div id="bodyCompKpis" class="bc-kpi-grid"></div>
-
-          <div class="bc-chart-header">
-            <div id="bcMetricTabs" class="filter-pills">
-              <button class="filter-pill active" data-bc-metric="weight_kg" style="padding:2px 9px;font-size:11px">体重 (kg)</button>
-              <button class="filter-pill" data-bc-metric="body_fat_pct" style="padding:2px 9px;font-size:11px">体脂率 (%)</button>
-              <button class="filter-pill" data-bc-metric="skeletal_muscle_kg" style="padding:2px 9px;font-size:11px">骨骼肌 (kg)</button>
-              <button class="filter-pill" data-bc-metric="visceral_fat" style="padding:2px 9px;font-size:11px">内脏脂肪</button>
-            </div>
-            <span class="muted-meta" id="bcMeasuredMeta">--</span>
-          </div>
-
-          <div id="bodyCompChart" class="bc-chart-stage"></div>
-          <div id="bodyCompFoot" class="injury-half-foot mt-6"></div>
-
-          <!-- Inline Quick Scale Entry Drawer -->
-          <div id="bcAddDrawer" class="injury-drawer hidden">
-            <div class="injury-form-box">
-              <h4>录入新一次体脂秤数据</h4>
-              <div class="injury-inline-fields">
-                <label>日期 <input type="date" id="bcDate" /></label>
-                <label>体重 (kg) <input type="number" step="0.1" id="bcWeight" placeholder="70.9" /></label>
-                <label>体脂率 (%) <input type="number" step="0.1" id="bcFat" placeholder="18.3" /></label>
-                <label>骨骼肌 (kg) <input type="number" step="0.1" id="bcMuscle" placeholder="30.8" /></label>
-                <label>内脏脂肪 <input type="number" step="0.5" id="bcVisceral" placeholder="9.0" /></label>
-                <label>身体得分 <input type="number" id="bcScore" placeholder="90" /></label>
-              </div>
-              <div class="copy-row mt-6">
-                <input type="text" id="bcNote" placeholder="备注（如：晨起空腹称重）" />
-                <button id="btnSaveBcEntry" class="primary-btn" style="padding:6px 12px">保存记录</button>
-              </div>
-            </div>
-          </div>
-        </article>
-      </div>
+          <button class="ghost-pill-btn" data-goto-tab="vitals">进入体征与恢复 →</button>
+        </div>
+      </article>
     </section>
 
     <!-- ==================== TAB 2: 运动能力 (ATHLETIC) ==================== -->
@@ -600,6 +454,171 @@
 
     <!-- ==================== TAB 3: 体征与恢复 (VITALS & RECOVERY) ==================== -->
     <section id="tab-vitals" class="tab-panel">
+      <!-- Row 0: 2026-12-30 Physical Exam Profile & Training Guardrails -->
+      <article id="medicalCheckupSection" class="card medical-checkup-card"></article>
+
+      <!-- Row 1: Health Monitor Vitals Radar & Sleep Architecture (Moved from Overview) -->
+      <div class="grid-bottom-split">
+        <!-- Left: Health Monitor 14-day Baseline -->
+        <article class="card">
+          <div class="card-head-between mb-14">
+            <div class="section-label">
+              <span class="dot dot-green"></span>
+              <span>Health Monitor 体征雷达 (对照 14 天个人基线)</span>
+            </div>
+            <span class="muted-meta" id="vitalsWindowText">基线窗口 14 晚</span>
+          </div>
+          <div id="vitalsRadarGrid" class="vitals-grid-6"></div>
+        </article>
+
+        <!-- Right: Last Night Sleep Structure -->
+        <article class="card sleep-struct-card">
+          <div class="card-head-between mb-10">
+            <div class="section-label">
+              <span class="dot dot-indigo"></span>
+              <span id="sleepStructTitle">昨晚睡眠结构 (-- 醒来)</span>
+            </div>
+            <span class="muted-meta" id="sleepEfficiencyMeta">效率 --% · 起身 -- min</span>
+          </div>
+
+          <div class="sleep-hero-row">
+            <div class="sleep-big-dur" id="sleepBigDur">--h --m</div>
+            <span class="pill pill-indigo-soft" id="sleepWindowPill">00:32 → 07:30</span>
+          </div>
+
+          <div id="sleepStackedBar" class="sleep-stacked-bar"></div>
+
+          <div class="sleep-stage-boxes">
+            <div class="sleep-stage-box">
+              <span class="stage-name"><i class="dot dot-deep"></i>深睡</span>
+              <strong id="stageDeep">--m</strong>
+            </div>
+            <div class="sleep-stage-box">
+              <span class="stage-name"><i class="dot dot-core"></i>核心</span>
+              <strong id="stageCore">--m</strong>
+            </div>
+            <div class="sleep-stage-box">
+              <span class="stage-name"><i class="dot dot-rem"></i>REM</span>
+              <strong id="stageRem">--m</strong>
+            </div>
+            <div class="sleep-stage-box">
+              <span class="stage-name"><i class="dot dot-awake"></i>清醒</span>
+              <strong id="stageAwake">--m</strong>
+            </div>
+          </div>
+
+          <div class="sleep-14d-chart-wrap" id="sleep14dChart"></div>
+        </article>
+      </div>
+
+      <!-- Row 2: Bilateral Knee Injury Monitor & Body Composition Trend (Moved from Overview) -->
+      <div class="injury-bottom-wrap">
+        <article class="card injury-half-card roomy-injury-bottom">
+          <div class="card-head-between mb-12">
+            <div class="section-label">
+              <span class="dot dot-orange"></span>
+              <span>身体与伤病追踪 · 双膝监控</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <span id="injuryVerdictPill" class="pill pill-green-soft">冲击平稳</span>
+              <button id="btnToggleInjuryLog" class="ghost-pill-btn" style="padding:4px 11px;font-size:11.5px">打卡 / 更新核磁</button>
+            </div>
+          </div>
+
+          <div id="injuryCardsGrid" class="injury-half-body"></div>
+
+          <!-- Collapsible Quick Check-in & MRI Editor -->
+          <div id="injuryEditorDrawer" class="injury-drawer hidden">
+            <div class="injury-form-box mb-6">
+              <h4>今日双膝体感打卡</h4>
+              <div class="injury-inline-fields">
+                <label>左膝痛(0-10) <input type="number" id="injLeftPain" min="0" max="10" value="2" /></label>
+                <label>右膝痛(0-10) <input type="number" id="injRightPain" min="0" max="10" value="2" /></label>
+                <label>积液/肿胀
+                  <select id="injSwelling"><option value="无">无</option><option value="轻微">轻微</option><option value="明显">明显</option></select>
+                </label>
+                <label>晨僵
+                  <select id="injStiffness"><option value="无">无</option><option value="轻微">轻微</option><option value="明显">明显</option></select>
+                </label>
+                <label style="flex-direction:row;align-items:center;gap:5px;padding-top:14px">
+                  <input type="checkbox" id="injRehabDone" style="width:auto" /> 已做护膝激活
+                </label>
+              </div>
+              <div class="copy-row mt-6">
+                <input type="text" id="injNote" placeholder="跑/骑后反应备注..." />
+                <button id="btnSaveInjuryLog" class="primary-btn" style="padding:6px 12px">保存</button>
+              </div>
+            </div>
+
+            <div class="injury-form-box">
+              <h4>双膝核磁 (MRI) 摘要维护</h4>
+              <div class="injury-mri-edit-grid">
+                <div>
+                  <input type="text" id="mriLeftTag" placeholder="左膝状态标签" class="mb-6" />
+                  <textarea id="mriLeftDiag" rows="2" placeholder="左膝 MRI 结论..."></textarea>
+                </div>
+                <div>
+                  <input type="text" id="mriRightTag" placeholder="右膝状态标签" class="mb-6" />
+                  <textarea id="mriRightDiag" rows="2" placeholder="右膝 MRI 结论..."></textarea>
+                </div>
+              </div>
+              <div style="display:flex;justify-content:flex-end;margin-top:6px">
+                <button id="btnSaveMriProfile" class="secondary-btn" style="padding:5px 11px">更新核磁</button>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Right 50% Card: Body Composition & Scale Trend Tracker -->
+        <article class="card roomy-injury-bottom">
+          <div class="card-head-between mb-10">
+            <div class="section-label">
+              <span class="dot dot-sky"></span>
+              <span>体脂秤与身体成分趋势</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <span id="bcTopPill" class="pill pill-green-soft">--</span>
+              <button id="btnToggleBcAdd" class="ghost-pill-btn" style="padding:4px 10px;font-size:11.5px">+ 记录称重</button>
+            </div>
+          </div>
+
+          <div id="bodyCompKpis" class="bc-kpi-grid"></div>
+
+          <div class="bc-chart-header">
+            <div id="bcMetricTabs" class="filter-pills">
+              <button class="filter-pill active" data-bc-metric="weight_kg" style="padding:2px 9px;font-size:11px">体重 (kg)</button>
+              <button class="filter-pill" data-bc-metric="body_fat_pct" style="padding:2px 9px;font-size:11px">体脂率 (%)</button>
+              <button class="filter-pill" data-bc-metric="skeletal_muscle_kg" style="padding:2px 9px;font-size:11px">骨骼肌 (kg)</button>
+              <button class="filter-pill" data-bc-metric="visceral_fat" style="padding:2px 9px;font-size:11px">内脏脂肪</button>
+            </div>
+            <span class="muted-meta" id="bcMeasuredMeta">--</span>
+          </div>
+
+          <div id="bodyCompChart" class="bc-chart-stage"></div>
+          <div id="bodyCompFoot" class="injury-half-foot mt-6"></div>
+
+          <!-- Inline Quick Scale Entry Drawer -->
+          <div id="bcAddDrawer" class="injury-drawer hidden">
+            <div class="injury-form-box">
+              <h4>录入新一次体脂秤数据</h4>
+              <div class="injury-inline-fields">
+                <label>日期 <input type="date" id="bcDate" /></label>
+                <label>体重 (kg) <input type="number" step="0.1" id="bcWeight" placeholder="70.9" /></label>
+                <label>体脂率 (%) <input type="number" step="0.1" id="bcFat" placeholder="18.3" /></label>
+                <label>骨骼肌 (kg) <input type="number" step="0.1" id="bcMuscle" placeholder="30.8" /></label>
+                <label>内脏脂肪 <input type="number" step="0.5" id="bcVisceral" placeholder="9.0" /></label>
+                <label>身体得分 <input type="number" id="bcScore" placeholder="90" /></label>
+              </div>
+              <div class="copy-row mt-6">
+                <input type="text" id="bcNote" placeholder="备注（如：晨起空腹称重）" />
+                <button id="btnSaveBcEntry" class="primary-btn" style="padding:6px 12px">保存记录</button>
+              </div>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <!-- Row 3+: 30-Day Vitals Trend Charts -->
       <div class="grid-2">
         <article class="card">
           <div class="card-head-between mb-10">
