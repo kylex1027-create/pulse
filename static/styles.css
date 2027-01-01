@@ -2451,6 +2451,24 @@ html, body {
 }
 
 /* ==================== RESPONSIVE ==================== */
+html, body {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.card, .grid-2, .grid-4, .schedule-hero-row, .injury-bottom-wrap,
+.wa-split-grid, .mc-two-col, .grid-bottom-split, .tab-panel {
+  min-width: 0;
+}
+
+.cal-day-head, .cal-today-tag, .ghost-pill-btn, .pill {
+  white-space: nowrap;
+}
+
+.ghost-pill-btn, .pill {
+  flex-shrink: 0;
+}
+
 @media (max-width: 1150px) {
   .grid-4, .profile-form-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2459,21 +2477,120 @@ html, body {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .wa-split-grid, .mc-two-col, .grid-bottom-split, .grid-athletic-mid, .grid-3-sources {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 900px) {
+  .week-cal-grid {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+    gap: 10px;
+    padding-bottom: 6px;
+  }
+  .cal-day-col {
+    flex: 0 0 156px;
+    min-width: 156px;
+    scroll-snap-align: start;
   }
 }
 
 @media (max-width: 780px) {
+  .container {
+    padding: 12px 10px 30px;
+    gap: 12px;
+  }
+  .card {
+    padding: 14px 13px;
+    border-radius: 14px;
+  }
   .topbar-inner {
     flex-wrap: wrap;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .brand-logo {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+  }
+  .brand-text h1 {
+    font-size: 14px;
+  }
+  .brand-subtitle {
+    display: none;
+  }
+  .topbar-actions {
+    gap: 6px;
+    margin-left: auto;
+  }
+  .sync-status-pill {
+    padding: 4px 9px;
+    font-size: 11px;
+  }
+  .sync-btn {
+    padding: 5px 10px;
+    font-size: 12px;
   }
   .nav-tabs {
     order: 3;
     width: 100%;
+    max-width: 100%;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    justify-content: flex-start;
   }
-  .grid-2, .grid-4, .vitals-grid-6, .contributors-grid-3, .act-summary-strip,
-  .wa-kpi-grid, .mc-metrics-grid, .wa-insights-grid, .wa-plan-list {
-    grid-template-columns: 1fr;
+  .nav-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .nav-tab {
+    padding: 5px 12px;
+    font-size: 12.5px;
+    flex-shrink: 0;
+  }
+  .card-head-between {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .filter-pills {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .filter-pills::-webkit-scrollbar {
+    display: none;
+  }
+  .filter-pill {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .grid-2, .grid-4, .vitals-grid-6, .contributors-grid-2, .contributors-grid-3,
+  .act-summary-strip, .wa-insights-grid, .wa-plan-list, .injury-bottom-wrap,
+  .injury-knees-two, .injury-mri-edit-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wa-kpi-grid, .mc-metrics-grid, .bc-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wide-hero-top {
+    gap: 12px;
+  }
+  .pmc-mini-boxes {
+    gap: 6px;
+  }
+  .fitness-card-bottom {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .wa-daily-table {
+    min-width: 340px;
+  }
+  svg {
+    max-width: 100%;
   }
 }

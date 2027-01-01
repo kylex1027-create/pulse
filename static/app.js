@@ -1485,6 +1485,13 @@ function renderWeeklyCalendar(cal) {
       renderWeeklyCalendar(cal);
     });
   });
+
+  if (window.innerWidth <= 900) {
+    const todayCol = grid.querySelector(".cal-day-col.is-today");
+    if (todayCol) {
+      grid.scrollLeft = Math.max(0, todayCol.offsetLeft - grid.offsetLeft - 8);
+    }
+  }
 }
 
 /* ==================== ACTIVITIES TABLE & FILTERING ==================== */
