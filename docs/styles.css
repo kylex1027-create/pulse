@@ -2454,6 +2454,8 @@ html, body {
 html, body {
   max-width: 100%;
   overflow-x: hidden;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 .card, .grid-2, .grid-4, .schedule-hero-row, .injury-bottom-wrap,
