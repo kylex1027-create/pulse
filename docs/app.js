@@ -753,6 +753,9 @@ function renderAll(data) {
     { key: "body_battery", color: "#10b981", dashed: true },
   ]);
 
+  // ---- TAB 3.5: LONGEVITY 150 ----
+  renderLongevity(data);
+
   // ---- TAB 4: ACTIVITIES ----
   renderActivitiesTable();
 
@@ -2285,6 +2288,607 @@ function checkUrlParams() {
     showToast("Strava 授权未完成，请检查 Client ID / Secret 配置");
     window.history.replaceState({}, "", "/");
   }
+}
+
+/* ==================== PROJECT 150: LONGEVITY & IMMORTALITY MODULE ==================== */
+const LONGEVITY_STORAGE_KEY = "pulse_project_150_state_v1";
+let ACTIVE_LG_BIO_FILTER = "all";
+let ACTIVE_LG_ISSUE_IDX = 0;
+let LG_LISTENERS_BOUND = false;
+
+const LONGEVITY_WEEKLY_ISSUES = [
+  {
+    id: "W01",
+    label: "W01 · 01-02 创刊号",
+    badge: "第 1 期 · 2027-01-02 创刊",
+    focus: "清零 P0 医疗隐患 + 补足力量/躯干肌短板 + 双膝与颈椎护栏",
+    work: [
+      "<strong>对抗项韧带钙化（伏案 + TT 车姿）</strong>：显示器顶边齐眼平视，彻底告别低头看笔记本；每 45 分钟做 60 秒「收下巴（Chin Tuck）+ 胸椎伸展」，夜间换低枕保持颈椎中立。",
+      "<strong>久坐防内痔与前列腺减压</strong>：t-PSA 0.24 非常优秀；深度阅读、看项目报告与开会优先站坐交替（45:15），如厕严控 &lt;3 分钟。",
+      "<strong>护眼与跨地节律锚定</strong>：左眼裸眼 0.2 提示用眼负荷重；起床 30 分钟内户外自然光 15 分钟，兼顾视疲劳缓解与北京/香港/巴厘岛差旅昼夜节律稳定。",
+    ],
+    fitness: [
+      "<strong>补足 28 天力量短板（当前缺口重点）</strong>：躯干骨骼肌 6.8 kg 偏低、28 天力量未达 8 次目标；每周固定安排 2 次 35–45 min 护膝力量（半蹲 ≤70° 不锁死膝 + 臀桥/罗马尼亚硬拉 + 死虫/侧桥抗旋），这是 60–150 岁防跌倒与保骨密度的核心资产。",
+      "<strong>铁三 / HYROX 双膝百年保护</strong>：结合协和双膝 MRI（右膝内侧半月板变薄+少许骨髓水肿），严格执行跑一休一、高步频 178+、禁下坡、骑行高踏频 90rpm+、禁蛙泳腿；维持 55%+ 无冲击有氧占比（自由泳 + 骑行）。",
+      "<strong>免疫恢复与冷热疗时机</strong>：WBC 3.37 / 中性粒 1.73 临界偏低，睡眠 &lt;6h 或 HRV 下探时严禁硬顶大课；桑拿 15–20 min 安排在耐力/恢复日，冰浴避开增肌力量课后 4 小时内以保护 mTOR 合成信号。",
+    ],
+    maintenance: [
+      "<strong>压低 ApoB / LDL（2.92）与内脏脂肪（9.0 临界）</strong>：每日摄入 10–15g 可溶性膳食纤维（燕麦 β-葡聚糖、洋车前子壳、豆类），以特级初榨橄榄油、深海鱼替代红肉与黄油饱和脂肪，同步保证 1.6g/kg 优质蛋白护肌肉。",
+      "<strong>消除「炎性衰老（Inflammaging）」源头</strong>：1 个月内充填 4 颗龋齿（4A/1A/1B/6C）并坚持每日牙线/冲牙器；泳池游后与早晚坚持等渗生理盐水洗鼻，缓解变应性鼻炎与慢性咽炎、保障夜间全程鼻呼吸。",
+      "<strong>微调糖代谢向顶级区间迈进</strong>：晚餐后散步 10–15 分钟压平餐后血糖波峰、睡前 3 小时停食，推动 HbA1c（5.4% → &lt;5.2%）与空腹胰岛素（6.74 → &lt;5.0）继续下探。",
+    ],
+    science: [
+      {
+        tier: "Tier A · 强临床证据（立即执行）",
+        cls: "pill-green-soft",
+        text: "VO₂max 维持同龄前 5%（当前 54.4）与终身极低 ApoB/LDL，是目前大规模人类队列中降低全因死亡率最强的双引擎。",
+      },
+      {
+        tier: "Tier B · 早期人体 / 观察（医生评估）",
+        cls: "pill-amber-soft",
+        text: "规律桑拿热暴露（热休克蛋白与心血管保护）、高纯度 Omega-3 与表观遗传时钟（DunedinPACE）适合纳入年度精细化追踪。",
+      },
+      {
+        tier: "Tier C · 永生前沿雷达（2030s–2050s）",
+        cls: "pill-indigo-soft",
+        text: "表观遗传部分重编程（OSK）、靶向衰老细胞清除（Senolytics）与 AI 精准器官再生是跨入 150 岁 LEV 的核心技术期权。",
+      },
+    ],
+  },
+];
+
+const LONGEVITY_MED_TASKS = [
+  {
+    id: "lg_m_thyroid",
+    priority: "P0 · 1-2周内",
+    level: "red",
+    title: "三甲甲状腺专科复评左叶 C-TIRADS 4a 结节（10.3×7.3 mm 伴钙化）",
+    desc: "边界清、无血流、TSH 1.59 正常；超 1cm 4a 结节需高分辨率彩超复评（+甲功五项/抗体/降钙素），明确是否穿刺（FNA）或 3–6 月随访。",
+  },
+  {
+    id: "lg_m_bp",
+    priority: "P1 · 本周居家",
+    level: "amber",
+    title: "连续 3 天静息复测左右双臂血压（核查第 30 页 Δ22 mmHg 压差）",
+    desc: "体检动脉硬化单示左上臂 136/77、右上臂 114/72；静坐 5 分钟同臂式血压计双臂复测，若持续差值 &gt;15 mmHg 需排查锁骨下动脉。",
+  },
+  {
+    id: "lg_m_cbc",
+    priority: "P1 · 2-4周休整后",
+    level: "amber",
+    title: "减载休整后复查血常规（WBC 3.37 / NEUT# 1.73）+ 顺手加测 ApoB / Lp(a)",
+    desc: "选连续 2–3 天轻松/休息且睡眠充足后抽血，确认是否为耐力运动员假性白细胞偏低，并补齐 150 岁核心心血管指标。",
+  },
+  {
+    id: "lg_m_dental",
+    priority: "P2 · 1个月内",
+    level: "blue",
+    title: "口腔科充填 4 颗龋齿（4A / 1A / 1B / 6C）+ 牙周洁治",
+    desc: "清除持续性口腔低度细菌炎症通道，降低长期心血管与神经退行性炎性衰老风险。",
+  },
+  {
+    id: "lg_m_liver",
+    priority: "P3 · 3-6个月",
+    level: "green",
+    title: "复查肝胆超声（肝血管瘤 9.7×8.5 mm）+ 规划 42 岁无痛胃肠镜基线",
+    desc: "对照血管瘤大小与间接胆红素（17.0↑）；已满 42 岁且伴内痔，建议今年完成一次无痛胃肠镜建立消化道长寿零风险基线。",
+  },
+];
+
+const LONGEVITY_DEEP_TESTS = [
+  { name: "ApoB（载脂蛋白 B）", target: "目标 &lt; 60–70 mg/dL", desc: "精准度量致动脉粥样硬化颗粒总数，心血管 150 岁第一指标。" },
+  { name: "Lp(a)（脂蛋白 a）", target: "一生测 1 次 · &lt; 30 mg/dL", desc: "基因决定的独立心血管风险因子，常规体检完全未覆盖。" },
+  { name: "hs-CRP（超敏 C 反应蛋白）", target: "目标 &lt; 0.5–1.0 mg/L", desc: "量化全身炎性衰老水平，监控鼻咽炎与高负荷训练恢复。" },
+  { name: "胱抑素 C（Cystatin C）", target: "参考区间中下段", desc: "铁三/力量人群肌酐（86）易偏高，用它评估真实肾小球滤过率。" },
+  { name: "25-OH-VitD &amp; 同型半胱氨酸", target: "VitD 40–60 · Hcy &lt; 8", desc: "兼顾免疫、骨密度（双膝保护）与脑血管抗衰。" },
+  { name: "DEXA 骨密度 + 胃肠镜基准", target: "高骨密度 · 零息肉", desc: "精准量化内脏脂肪与骨矿含量，40+ 消化道早筛金标准。" },
+];
+
+const LONGEVITY_HABITS = [
+  { id: "lg_h_neck", name: "💻 齐眼工位 + 每45分站立微休（护颈防内痔）" },
+  { id: "lg_h_sun", name: "☀️ 晨间户外自然光 15min（节律 + 护左眼）" },
+  { id: "lg_h_fiber", name: "🥗 10g+ 可溶性纤维 + 控饱和脂肪（降ApoB/内脂）" },
+  { id: "lg_h_walk", name: "🚶 晚餐后散步 10–15min（压平餐后血糖峰）" },
+  { id: "lg_h_ent", name: "🌊 盐水洗鼻 + 牙线冲牙（清除鼻咽/口腔慢性炎）" },
+  { id: "lg_h_sleep", name: "🌙 睡前 3h 停食 + 低枕鼻呼吸（保障深睡与WBC修复）" },
+];
+
+function loadLongevityState() {
+  try {
+    const raw = localStorage.getItem(LONGEVITY_STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (_) {}
+  return { medical: {}, habits: {} };
+}
+
+function saveLongevityState(st) {
+  try {
+    localStorage.setItem(LONGEVITY_STORAGE_KEY, JSON.stringify(st));
+  } catch (_) {}
+}
+
+function buildLongevityBiomarkers(data) {
+  const bc = data?.overview?.body_composition?.latest || {};
+  const ath = data?.athletic?.top_cards || {};
+  const inj = data?.overview?.injury_tracker || {};
+  const strCnt = ath.strength_28d_count ?? 4;
+  const strTarget = ath.strength_28d_target ?? 8;
+  const vo2 = ath.primary_vo2max ? Number(ath.primary_vo2max).toFixed(1) : "54.4";
+  const vf = bc.visceral_fat ?? 9.0;
+  const sm = bc.skeletal_muscle_kg ?? 30.8;
+  const trunkM = bc.seg?.trunk_muscle ?? 6.8;
+  const lowImp = inj.biomechanics?.low_impact_pct ?? 57;
+
+  return [
+    {
+      name: "甲状腺左叶结节（C-TIRADS 4a）",
+      val: "10.3×7.3 mm 伴钙化（TSH 1.59 正常）",
+      target: "三甲专科高分辨超声复评 / 明确性质",
+      cat: "p0",
+      badge: "P0 首位闭环",
+      note: "150 岁计划绝不留未知肿瘤风险，边界清无血流但超 1cm，建议 1–2 周内完成专科评估。",
+    },
+    {
+      name: "双上臂收缩压不对称（第 30 页隐藏警示）",
+      val: "左 136/77 vs 右 114/72（Δ22 mmHg）",
+      target: "双臂均 &lt;120/80 且压差 &lt;10 mmHg",
+      cat: "p0",
+      badge: "P1 静息复测",
+      note: "虽 baPWV（1286/1255）与 ABI 正常，仍需居家静息连测 3 天排除体位误差或锁骨下动脉异常。",
+    },
+    {
+      name: "白细胞 / 中性粒 / 大血小板",
+      val: "WBC 3.37↓ / NEUT# 1.73↓ / P-LCC 28↓",
+      target: "稳定在正常下限以上 · 无过训免疫抑制",
+      cat: "p0",
+      badge: "P1 休整复查",
+      note: "血小板总数 202 正常；熬夜或连续高负荷后避免硬顶大课，2–4 周休整后复查确认基线。",
+    },
+    {
+      name: "口腔 4 颗龋齿 + 肝血管瘤随访",
+      val: "龋齿 4A/1A/1B/6C · 肝高回声 9.7×8.5mm",
+      target: "零龋洞零牙周炎 · 6月超声稳定无增长",
+      cat: "p0",
+      badge: "P2-P3 闭环",
+      note: "清除口腔慢性炎症通道，同时 6 个月后复查肝脏超声与间接胆红素（17.0↑）。",
+    },
+    {
+      name: "总胆固醇 TC / LDL-C（动脉粥样硬化防线）",
+      val: "TC 5.31↑ / LDL-C 2.92 mmol/L",
+      target: "LDL &lt; 1.8–2.0 · ApoB &lt; 70 mg/dL",
+      cat: "opt",
+      badge: "150岁极致降脂",
+      note: "虽然颈动脉零斑块且 AI 1.67 极佳，但 150 岁目标需将致斑块颗粒压到更低并加测 ApoB/Lp(a)。",
+    },
+    {
+      name: "28 天力量 + 身体成分（内脏脂肪 / 躯干肌）",
+      val: `力量 ${strCnt}/${strTarget} 次 · 骨骼肌 ${sm}kg（躯干 ${trunkM}kg）· 内脂 ${vf}`,
+      target: "28天力量 ≥8 次 · 内脏脂肪 ≤7 · 提升核心肌量",
+      cat: "opt",
+      badge: "实时联动短板",
+      note: "已直接联动您的 Garmin 力量记录与体脂秤数据：补齐护膝力量与核心肌群是抗衰关键杠杆。",
+    },
+    {
+      name: "双膝 MRI + 颈椎项韧带钙化（结构百年保鲜）",
+      val: `右膝变薄/水肿 · 项韧带钙化 · 无冲击有氧 ${lowImp}%`,
+      target: "双膝零肿胀无痛 · 颈深屈肌强健",
+      cat: "opt",
+      badge: "关节护栏",
+      note: "跑一休一 178+ 步频、骑行 90rpm+、禁蛙泳腿；工位齐眼与骑行定时抬头放松颈椎。",
+    },
+    {
+      name: "糖代谢 + 鼻咽慢性炎（HbA1c / 胰岛素 / 鼻炎）",
+      val: "HbA1c 5.4% · INS 6.74 · 过敏性鼻炎/慢性咽炎",
+      target: "HbA1c &lt;5.2% · INS &lt;5.0 · 夜间全程鼻呼吸",
+      cat: "opt",
+      badge: "代谢与抗炎",
+      note: "HOMA-IR 1.44 良好，通过餐后散步与泳后盐水洗鼻进一步提升胰岛素敏感与深睡质量。",
+    },
+    {
+      name: "心肺 VO₂max &amp; 静息心脏储备（顶级资产）",
+      val: `Garmin VO₂max ${vo2}（前 5%）· ECG 49 bpm`,
+      target: "终身保持同龄前 5% 心肺储备",
+      cat: "elite",
+      badge: "S 级长寿资产",
+      note: "心脏彩超全正常、颈动脉光滑无斑块，是迈向 150 岁最强大的全因死亡率保护伞。",
+    },
+    {
+      name: "高保护性 HDL-C / 低甘油三酯 / 低 PSA",
+      val: "HDL 1.99 · TG 0.67（比值 0.34）· PSA 0.24",
+      target: "维持 TG/HDL &lt; 0.8 · 12项肿标全阴",
+      cat: "elite",
+      badge: "卓越基线",
+      note: "腰围 77 cm、HP 阴性、肝酶 ALT 20/AST 21 极佳，说明底层代谢与内环境底子非常优秀。",
+    },
+  ];
+}
+
+function renderLongevityRadarSvg(axes) {
+  const wrap = $("lgRadarWrap");
+  if (!wrap) return;
+  const size = 270;
+  const cx = size / 2;
+  const cy = size / 2;
+  const rMax = 88;
+  const n = axes.length;
+  const pt = (i, pct) => {
+    const a = (Math.PI * 2 * i) / n - Math.PI / 2;
+    const r = (rMax * pct) / 100;
+    return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+  };
+
+  let grid = "";
+  [25, 50, 75, 100].forEach((lv) => {
+    const pts = axes.map((_, i) => pt(i, lv).join(",")).join(" ");
+    grid += `<polygon points="${pts}" fill="none" stroke="var(--border-card)" stroke-width="1" ${lv < 100 ? 'stroke-dasharray="2,2"' : ""} />`;
+  });
+
+  let spokes = "";
+  let labels = "";
+  axes.forEach((ax, i) => {
+    const [x, y] = pt(i, 100);
+    spokes += `<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="var(--border-card)" stroke-width="1" />`;
+    const [lx, ly] = pt(i, 124);
+    const anchor = Math.abs(lx - cx) < 10 ? "middle" : lx > cx ? "start" : "end";
+    labels += `<text x="${lx}" y="${ly}" text-anchor="${anchor}" dominant-baseline="middle" font-size="11.5" font-weight="600" fill="var(--text-main)">${ax.label}</text>`;
+    labels += `<text x="${lx}" y="${ly + 14}" text-anchor="${anchor}" dominant-baseline="middle" font-size="11" fill="var(--text-muted)">${ax.score}</text>`;
+  });
+
+  const dataPts = axes.map((ax, i) => pt(i, ax.score).join(",")).join(" ");
+  const dots = axes.map((ax, i) => {
+    const [x, y] = pt(i, ax.score);
+    return `<circle cx="${x}" cy="${y}" r="4" fill="#4f46e5" stroke="var(--bg-card)" stroke-width="1.5" />`;
+  }).join("");
+
+  wrap.innerHTML = `
+    <svg viewBox="0 0 ${size} ${size}" style="width:100%;max-width:295px;height:auto;overflow:visible" role="img" aria-label="六维长寿基线雷达图">
+      ${grid}
+      ${spokes}
+      <polygon points="${dataPts}" fill="rgba(79,70,229,0.16)" stroke="#4f46e5" stroke-width="2.2" />
+      ${dots}
+      ${labels}
+    </svg>
+  `;
+
+  const chips = $("lgRadarScores");
+  if (chips) {
+    chips.innerHTML = axes.map((ax) => `
+      <div class="lg-radar-chip">
+        <span>${ax.label}</span>
+        <strong>${ax.score}</strong>
+      </div>
+    `).join("");
+  }
+}
+
+function updateLongevitySimulator() {
+  const elLipid = $("lgSimLipid");
+  if (!elLipid) return;
+  const lipid = Number(elLipid.value);
+  const fit = Number($("lgSimFit").value);
+  const screen = Number($("lgSimScreen").value);
+  const rec = Number($("lgSimRec").value);
+  const tech = Number($("lgSimTech").value);
+
+  $("lgSimLipidVal").textContent = `${lipid}%`;
+  $("lgSimFitVal").textContent = `${fit}%`;
+  $("lgSimScreenVal").textContent = `${screen}%`;
+  $("lgSimRecVal").textContent = `${rec}%`;
+  $("lgSimTechVal").textContent = tech < 35 ? "保守" : tech < 75 ? "中（现实乐观）" : "积极（2040s 强 LEV）";
+
+  const baseScore = lipid * 0.28 + fit * 0.30 + screen * 0.24 + rec * 0.18;
+  const healthspan = Math.round(68 + (baseScore / 100) * 26);
+  const techBoost = baseScore >= 65 ? (tech / 100) * ((baseScore - 40) / 60) * 62 : (tech / 100) * 18;
+  const levAge = Math.min(155, Math.round(healthspan + 6 + techBoost));
+  const readiness = Math.min(100, Math.round(baseScore * 0.85 + tech * 0.15));
+
+  $("lgSimOutHealthspan").textContent = `${healthspan} 岁`;
+  $("lgSimOutLev").textContent = `${levAge} 岁`;
+  $("lgSimOutScore").textContent = `${readiness} / 100`;
+
+  const w = 520, h = 180, padL = 44, padR = 16, padT = 22, padB = 28;
+  const xOf = (age) => padL + ((age - 42) / (150 - 42)) * (w - padL - padR);
+  const yOf = (v) => padT + ((100 - v) / 100) * (h - padT - padB);
+  const ages = [42, 55, 65, 75, 85, 95, 110, 130, 150];
+
+  const avgPts = ages.map((a) => {
+    const v = Math.max(0, 92 - Math.pow(Math.max(0, a - 42), 1.38) * 0.42);
+    return `${xOf(a).toFixed(1)},${yOf(v).toFixed(1)}`;
+  }).join(" ");
+
+  const projPts = ages.map((a) => {
+    let v = 95;
+    if (a <= 75) {
+      v = 95 - (a - 42) * (0.45 - (baseScore / 100) * 0.25);
+    } else {
+      const dec = (a - 75) * (0.95 - (baseScore / 100) * 0.40);
+      const boost = (tech / 100) * Math.min(48, (a - 70) * 0.62) * (baseScore / 100);
+      v = (95 - 33 * (0.45 - (baseScore / 100) * 0.25)) - dec + boost;
+    }
+    if (a > levAge) v = Math.max(0, v - (a - levAge) * 2.5);
+    v = Math.max(0, Math.min(96, v));
+    return `${xOf(a).toFixed(1)},${yOf(v).toFixed(1)}`;
+  }).join(" ");
+
+  const ticks = [42, 60, 80, 100, 125, 150].map((a) => `
+    <line x1="${xOf(a)}" y1="${padT}" x2="${xOf(a)}" y2="${h - padB}" stroke="var(--border-card)" stroke-width="1" stroke-dasharray="2,3" />
+    <text x="${xOf(a)}" y="${h - 8}" text-anchor="middle" font-size="11" fill="var(--text-muted)">${a}岁</text>
+  `).join("");
+
+  $("lgSimChart").innerHTML = `
+    <svg viewBox="0 0 ${w} ${h}" style="width:100%;min-width:340px;height:auto" role="img" aria-label="150岁健康活力轨迹">
+      ${ticks}
+      <line x1="${padL}" y1="${yOf(50)}" x2="${w - padR}" y2="${yOf(50)}" stroke="var(--border-card)" stroke-width="1" />
+      <text x="${padL - 6}" y="${yOf(95)}" text-anchor="end" font-size="11" fill="var(--text-muted)">高活力</text>
+      <text x="${padL - 6}" y="${yOf(50)}" text-anchor="end" font-size="11" fill="var(--text-muted)">自理线</text>
+      <polyline points="${avgPts}" fill="none" stroke="var(--text-muted)" stroke-width="1.8" stroke-dasharray="5,4" opacity="0.7" />
+      <polyline points="${projPts}" fill="none" stroke="#4f46e5" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" />
+      <circle cx="${xOf(42)}" cy="${yOf(95)}" r="4" fill="#10b981" />
+      <g font-size="11">
+        <line x1="${padL + 8}" y1="10" x2="${padL + 26}" y2="10" stroke="#4f46e5" stroke-width="2.8" />
+        <text x="${padL + 32}" y="14" fill="var(--text-main)">Project 150 路径</text>
+        <line x1="${padL + 148}" y1="10" x2="${padL + 166}" y2="10" stroke="var(--text-muted)" stroke-width="1.8" stroke-dasharray="5,4" />
+        <text x="${padL + 172}" y="14" fill="var(--text-muted)">常规衰老曲线</text>
+      </g>
+    </svg>
+  `;
+}
+
+function renderLongevityIssue() {
+  const tabsEl = $("lgIssueTabs");
+  const bodyEl = $("lgIssueBody");
+  const badgeEl = $("lgIssueBadge");
+  if (!tabsEl || !bodyEl) return;
+
+  const issue = LONGEVITY_WEEKLY_ISSUES[ACTIVE_LG_ISSUE_IDX] || LONGEVITY_WEEKLY_ISSUES[0];
+  tabsEl.innerHTML = LONGEVITY_WEEKLY_ISSUES.map((it, idx) => `
+    <button class="filter-pill ${idx === ACTIVE_LG_ISSUE_IDX ? "active" : ""}" data-lg-issue="${idx}" style="padding:3px 10px;font-size:11.5px">${it.label}</button>
+  `).join("");
+  if (badgeEl) badgeEl.textContent = issue.badge;
+
+  bodyEl.innerHTML = `
+    <div class="muted-meta" style="margin-bottom:4px">本期主题：<strong style="color:var(--text-main)">${issue.focus}</strong></div>
+    <div class="lg-pillars-grid">
+      <div class="lg-pillar-card">
+        <div class="lg-pillar-title"><span>💻 工作与认知养护</span><span class="pill pill-blue-soft" style="font-size:10.5px;padding:1px 8px">投研 / 差旅</span></div>
+        <ul class="lg-pillar-list">${issue.work.map((x) => `<li>• ${x}</li>`).join("")}</ul>
+      </div>
+      <div class="lg-pillar-card">
+        <div class="lg-pillar-title"><span>🏋️ 健身与铁三长寿处方</span><span class="pill pill-green-soft" style="font-size:10.5px;padding:1px 8px">VO₂max / 护膝</span></div>
+        <ul class="lg-pillar-list">${issue.fitness.map((x) => `<li>• ${x}</li>`).join("")}</ul>
+      </div>
+      <div class="lg-pillar-card">
+        <div class="lg-pillar-title"><span>🛡️ 身体养护与抗炎基石</span><span class="pill pill-amber-soft" style="font-size:10.5px;padding:1px 8px">ApoB / 抗炎</span></div>
+        <ul class="lg-pillar-list">${issue.maintenance.map((x) => `<li>• ${x}</li>`).join("")}</ul>
+      </div>
+    </div>
+    <div class="lg-science-strip">
+      <div class="wa-panel-title" style="margin:0">🧬 永生与抗衰前沿雷达（循证分级）</div>
+      <div class="lg-science-grid">
+        ${issue.science.map((s) => `
+          <div class="lg-tier-box">
+            <strong><span class="pill ${s.cls}" style="font-size:10.5px;padding:1px 7px">${s.tier}</span></strong>
+            <div>${s.text}</div>
+          </div>
+        `).join("")}
+      </div>
+    </div>
+  `;
+
+  tabsEl.querySelectorAll("[data-lg-issue]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      ACTIVE_LG_ISSUE_IDX = Number(btn.dataset.lgIssue) || 0;
+      renderLongevityIssue();
+    });
+  });
+}
+
+function renderLongevity(data) {
+  const panel = $("tab-longevity");
+  if (!panel) return;
+
+  const st = loadLongevityState();
+  const ath = data?.athletic?.top_cards || {};
+  const bc = data?.overview?.body_composition?.latest || {};
+  const inj = data?.overview?.injury_tracker || {};
+  const rec = data?.overview?.recovery || {};
+  const slp = data?.overview?.sleep || {};
+
+  const vo2 = ath.primary_vo2max ? Number(ath.primary_vo2max) : 54.4;
+  const strCnt = ath.strength_28d_count ?? 4;
+  const strTarget = ath.strength_28d_target ?? 8;
+  const bodyAge = bc.body_age ?? 38;
+  const visceralFat = bc.visceral_fat ?? 9.0;
+  const smKg = bc.skeletal_muscle_kg ?? 30.8;
+  const lowImpact = inj.biomechanics?.low_impact_pct ?? 57;
+  const rPain = inj.latest_log?.right_pain ?? 2;
+  const lPain = inj.latest_log?.left_pain ?? 2;
+  const sleepScore = slp.score ?? 74;
+  const recPct = rec.pct ?? 74;
+
+  const medDone = LONGEVITY_MED_TASKS.filter((t) => !!st.medical[t.id]).length;
+  const totalHabitCells = LONGEVITY_HABITS.length * 7;
+  let habitDone = 0;
+  LONGEVITY_HABITS.forEach((h) => {
+    for (let d = 0; d < 7; d++) {
+      if (st.habits[`${h.id}_${d}`]) habitDone++;
+    }
+  });
+
+  // Dynamic 6-axis longevity scores live-linked to PULSE metrics
+  const cardioScore = Math.min(98, Math.round(72 + Math.max(0, vo2 - 42) * 1.7));
+  const metabolicScore = Math.min(95, Math.round(86 - Math.max(0, visceralFat - 7) * 2.5));
+  const lipidScore = 74;
+  const muscleJointScore = Math.min(95, Math.round(58 + (Math.min(strCnt, strTarget) / Math.max(1, strTarget)) * 22 + Math.max(0, 4 - Math.max(rPain, lPain)) * 3));
+  const screenScore = Math.min(96, 62 + medDone * 7);
+  const recoveryInflamScore = Math.min(95, Math.round(sleepScore * 0.45 + recPct * 0.35 + (habitDone / totalHabitCells) * 18));
+  const compositeScore = Math.round((cardioScore + metabolicScore + lipidScore + muscleJointScore + screenScore + recoveryInflamScore) / 6);
+
+  if ($("lgCompositeBadge")) $("lgCompositeBadge").textContent = `长寿准备度 ${compositeScore} / 100`;
+  if ($("lgBodyAgeBadge")) $("lgBodyAgeBadge").textContent = `实龄 42 岁 · 身体年龄 ${bodyAge} 岁（-${Math.max(0, 42 - bodyAge)}岁）`;
+  if ($("ovLongevityBridgeMeta")) {
+    $("ovLongevityBridgeMeta").textContent = `长寿准备度 ${compositeScore}/100 · P0 医疗闭环 ${medDone}/${LONGEVITY_MED_TASKS.length} · W01 创刊号已上线`;
+  }
+
+  // Hero 4 KPI Cards
+  if ($("lgHeroKpis")) {
+    $("lgHeroKpis").innerHTML = `
+      <div class="lg-kpi-box accent-green">
+        <div class="lg-kpi-label">VO₂max 心肺延寿护城河</div>
+        <div class="lg-kpi-val-row">
+          <span class="lg-kpi-val">${vo2.toFixed(1)}</span>
+          <span class="pill pill-green-soft" style="font-size:10.5px;padding:1px 7px">${ath.vo2max_percentile || "前 5%"}</span>
+        </div>
+        <div class="lg-kpi-sub">骑行 ${ath.vo2max_cycling ? Number(ath.vo2max_cycling).toFixed(1) : "53.0"} · ECG 49 bpm 运动员心脏</div>
+      </div>
+      <div class="lg-kpi-box accent-amber">
+        <div class="lg-kpi-label">力量 &amp; 骨骼肌防线（补强项）</div>
+        <div class="lg-kpi-val-row">
+          <span class="lg-kpi-val">${strCnt} / ${strTarget} 次</span>
+          <span class="pill ${strCnt >= strTarget ? "pill-green-soft" : "pill-amber-soft"}" style="font-size:10.5px;padding:1px 7px">28天力量</span>
+        </div>
+        <div class="lg-kpi-sub">骨骼肌 ${smKg}kg · 躯干 ${bc.seg?.trunk_muscle ?? 6.8}kg · 内脏脂肪 ${visceralFat}</div>
+      </div>
+      <div class="lg-kpi-box accent-sky">
+        <div class="lg-kpi-label">双膝百年保护指数</div>
+        <div class="lg-kpi-val-row">
+          <span class="lg-kpi-val">痛 ${lPain}/${rPain}</span>
+          <span class="pill pill-blue-soft" style="font-size:10.5px;padding:1px 7px">无冲击 ${lowImpact}%</span>
+        </div>
+        <div class="lg-kpi-sub">右膝重点护栏 · 178+ 步频 / 90rpm / 禁蛙泳腿</div>
+      </div>
+      <div class="lg-kpi-box accent-indigo">
+        <div class="lg-kpi-label">P0 医疗闭环 &amp; 本周微习惯</div>
+        <div class="lg-kpi-val-row">
+          <span class="lg-kpi-val">${medDone}/${LONGEVITY_MED_TASKS.length} · ${Math.round((habitDone / totalHabitCells) * 100)}%</span>
+          <span class="pill pill-indigo-soft" style="font-size:10.5px;padding:1px 7px">持续复利</span>
+        </div>
+        <div class="lg-kpi-sub">首位：左甲状腺 4a 结节专科复评 + 双臂压差</div>
+      </div>
+    `;
+  }
+
+  // 6-Axis Radar
+  renderLongevityRadarSvg([
+    { label: "心肺储备", score: cardioScore },
+    { label: "代谢血糖", score: metabolicScore },
+    { label: "血管血脂", score: lipidScore },
+    { label: "肌肉关节", score: muscleJointScore },
+    { label: "早筛闭环", score: screenScore },
+    { label: "恢复抗炎", score: recoveryInflamScore },
+  ]);
+
+  // Biomarker Comparison List
+  const bioAll = buildLongevityBiomarkers(data);
+  const renderBioList = () => {
+    const bioEl = $("lgBiomarkerList");
+    if (!bioEl) return;
+    const list = ACTIVE_LG_BIO_FILTER === "all" ? bioAll : bioAll.filter((b) => b.cat === ACTIVE_LG_BIO_FILTER);
+    bioEl.innerHTML = list.map((b) => {
+      const pCls = b.cat === "p0" ? "pill-red-soft" : b.cat === "opt" ? "pill-amber-soft" : "pill-green-soft";
+      return `
+        <div class="lg-bio-item cat-${b.cat}">
+          <div class="lg-bio-head">
+            <strong>${b.name}</strong>
+            <span class="pill ${pCls}" style="font-size:10.5px;padding:1px 7px">${b.badge}</span>
+          </div>
+          <div class="lg-bio-vals">
+            <span>实测：<strong>${b.val}</strong></span>
+            <span class="lg-opt-target">150岁标尺：${b.target}</span>
+          </div>
+          <div class="lg-bio-note">${b.note}</div>
+        </div>
+      `;
+    }).join("");
+  };
+  renderBioList();
+
+  if ($("lgBioFilters")) {
+    $("lgBioFilters").querySelectorAll("[data-lg-filter]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.lgFilter === ACTIVE_LG_BIO_FILTER);
+      btn.onclick = () => {
+        ACTIVE_LG_BIO_FILTER = btn.dataset.lgFilter;
+        $("lgBioFilters").querySelectorAll("[data-lg-filter]").forEach((b) => {
+          b.classList.toggle("active", b.dataset.lgFilter === ACTIVE_LG_BIO_FILTER);
+        });
+        renderBioList();
+      };
+    });
+  }
+
+  // Weekly Issue
+  renderLongevityIssue();
+
+  // P0 Medical Checklist + Deep Tests
+  if ($("lgMedProgressPill")) $("lgMedProgressPill").textContent = `已完成 ${medDone} / ${LONGEVITY_MED_TASKS.length}`;
+  if ($("lgMedicalChecklist")) {
+    $("lgMedicalChecklist").innerHTML = LONGEVITY_MED_TASKS.map((t) => {
+      const checked = !!st.medical[t.id];
+      const pCls = t.level === "red" ? "pill-red-soft" : t.level === "amber" ? "pill-amber-soft" : t.level === "green" ? "pill-green-soft" : "pill-blue-soft";
+      return `
+        <label class="lg-check-row ${checked ? "is-done" : ""}">
+          <input type="checkbox" data-lg-med="${t.id}" ${checked ? "checked" : ""} />
+          <div class="lg-check-body">
+            <div class="mc-followup-head">
+              <span class="lg-check-title">${t.title}</span>
+              <span class="pill ${pCls}" style="font-size:10.5px;padding:1px 7px">${t.priority}</span>
+            </div>
+            <div class="lg-check-desc">${t.desc}</div>
+          </div>
+        </label>
+      `;
+    }).join("");
+
+    $("lgMedicalChecklist").querySelectorAll("[data-lg-med]").forEach((cb) => {
+      cb.addEventListener("change", (e) => {
+        const cur = loadLongevityState();
+        cur.medical[e.target.dataset.lgMed] = e.target.checked;
+        saveLongevityState(cur);
+        renderLongevity(STATE.data);
+      });
+    });
+  }
+
+  if ($("lgDeepTestsGrid")) {
+    $("lgDeepTestsGrid").innerHTML = LONGEVITY_DEEP_TESTS.map((d) => `
+      <div class="lg-deep-tile">
+        <strong>${d.name}</strong>
+        <div style="color:var(--indigo);font-weight:600;margin-bottom:2px">${d.target}</div>
+        <div>${d.desc}</div>
+      </div>
+    `).join("");
+  }
+
+  // Weekly Habit Matrix
+  if ($("lgHabitProgressPill")) $("lgHabitProgressPill").textContent = `${habitDone} / ${totalHabitCells}`;
+  if ($("lgHabitTableBody")) {
+    $("lgHabitTableBody").innerHTML = LONGEVITY_HABITS.map((h) => {
+      const cells = Array.from({ length: 7 }, (_, d) => {
+        const key = `${h.id}_${d}`;
+        return `<td><input type="checkbox" data-lg-habit="${key}" ${st.habits[key] ? "checked" : ""} aria-label="${h.name} 周${d + 1}" /></td>`;
+      }).join("");
+      return `<tr><td>${h.name}</td>${cells}</tr>`;
+    }).join("");
+
+    $("lgHabitTableBody").querySelectorAll("[data-lg-habit]").forEach((cb) => {
+      cb.addEventListener("change", (e) => {
+        const cur = loadLongevityState();
+        cur.habits[e.target.dataset.lgHabit] = e.target.checked;
+        saveLongevityState(cur);
+        renderLongevity(STATE.data);
+      });
+    });
+  }
+
+  // LEV Simulator Listeners (bind once)
+  if (!LG_LISTENERS_BOUND) {
+    ["lgSimLipid", "lgSimFit", "lgSimScreen", "lgSimRec", "lgSimTech"].forEach((id) => {
+      const el = $(id);
+      if (el) el.addEventListener("input", updateLongevitySimulator);
+    });
+    LG_LISTENERS_BOUND = true;
+  }
+  updateLongevitySimulator();
 }
 
 document.addEventListener("DOMContentLoaded", async () => {

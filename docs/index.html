@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>PULSE · IRONMAN 身体状态与运动表现实时看板</title>
-  <link rel="icon" type="image/png" href="./ironman-logo.png?v=20270102162602" />
-  <link rel="stylesheet" href="./styles.css?v=20270102162602" />
+  <link rel="icon" type="image/png" href="./ironman-logo.png?v=20270102084010" />
+  <link rel="stylesheet" href="./styles.css?v=20270102084010" />
 </head>
 <body>
   <!-- Sticky Top Navigation Bar -->
@@ -13,7 +13,7 @@
     <div class="topbar-inner">
       <div class="brand-group">
         <div class="brand-logo ironman-logo" aria-label="IRONMAN" title="IRONMAN · PULSE">
-          <img src="./ironman-logo.png?v=20270102162602" alt="IRONMAN" />
+          <img src="./ironman-logo.png?v=20270102084010" alt="IRONMAN" />
         </div>
         <div class="brand-text">
           <div class="brand-title-row">
@@ -28,6 +28,7 @@
         <button class="nav-tab active" data-tab="overview" role="tab" aria-selected="true">总览</button>
         <button class="nav-tab" data-tab="athletic" role="tab" aria-selected="false">运动能力</button>
         <button class="nav-tab" data-tab="vitals" role="tab" aria-selected="false">体征与恢复</button>
+        <button class="nav-tab nav-tab-longevity" data-tab="longevity" role="tab" aria-selected="false">永生 150</button>
         <button class="nav-tab" data-tab="activities" role="tab" aria-selected="false">运动记录</button>
         <button class="nav-tab" data-tab="profile" role="tab" aria-selected="false">档案与追踪</button>
       </nav>
@@ -319,15 +320,18 @@
         </article>
       </div>
 
-      <!-- Quick Bridge to Vitals & Recovery Tab -->
+      <!-- Quick Bridge to Vitals & Recovery + Project 150 Longevity Tabs -->
       <article class="card overview-vitals-bridge">
         <div class="card-head-between" style="flex-wrap:wrap;gap:10px">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <span class="dot dot-green"></span>
-            <strong>体征基线 · 睡眠结构 · 2026-12-30 体检档案 · 双膝监控与体脂趋势</strong>
-            <span class="muted-meta">已归档至「体征与恢复」频道，保持总览聚焦实时状态与周报复盘</span>
+            <span class="dot dot-indigo"></span>
+            <strong>永生 150 频道 · 2026-12-30 体检档案 · 双膝与体脂追踪</strong>
+            <span class="muted-meta" id="ovLongevityBridgeMeta">目标 150 岁寿命 · 已联动实时 Garmin / Strava / 体检与双膝数据</span>
           </div>
-          <button class="ghost-pill-btn" data-goto-tab="vitals">进入体征与恢复 →</button>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <button class="ghost-pill-btn" data-goto-tab="longevity">进入永生 150 →</button>
+            <button class="ghost-pill-btn" data-goto-tab="vitals">进入体征与恢复 →</button>
+          </div>
         </div>
       </article>
     </section>
@@ -668,6 +672,215 @@
       </div>
     </section>
 
+    <!-- ==================== TAB 3.5: 永生 150 (LONGEVITY & IMMORTALITY) ==================== -->
+    <section id="tab-longevity" class="tab-panel">
+      <!-- Row 0: Project 150 Hero & Live KPIs -->
+      <article class="card lg-hero-card">
+        <div class="card-head-between" style="flex-wrap:wrap;gap:10px">
+          <div>
+            <div class="section-label">
+              <span class="dot dot-indigo"></span>
+              <span>Project 150 · 长寿与永生频道（目标 150 岁寿命）</span>
+            </div>
+            <p class="muted-meta" id="lgHeroSubtitle" style="margin-top:4px">
+              已实时联动 Garmin VO₂max / HRV / 28天力量 / 双膝核磁 / 体脂秤与 2026-12-30 体检基线
+            </p>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span id="lgCompositeBadge" class="pill pill-indigo-soft">长寿准备度 -- / 100</span>
+            <span id="lgBodyAgeBadge" class="pill pill-green-soft">实龄 42 岁 · 身体年龄 -- 岁</span>
+          </div>
+        </div>
+
+        <div class="lg-horizon-wrap">
+          <div class="lg-horizon-head">
+            <strong>150 岁生命进程与「长寿逃逸速度（LEV）」路线图</strong>
+            <span class="muted-meta">当前 42 岁（28.0%） · 剩余 108 年冲刺窗口</span>
+          </div>
+          <div class="lg-horizon-track">
+            <div class="lg-horizon-fill" style="width:28%"></div>
+            <div class="lg-horizon-tick" style="left:40%" title="60岁：零慢病防线"></div>
+            <div class="lg-horizon-tick" style="left:56.7%" title="85岁：LEV技术窗口"></div>
+          </div>
+          <div class="lg-phases-grid">
+            <div class="lg-phase-pill">
+              <strong>阶段 I（42–60 岁 · 当前）</strong>
+              清零早期隐患（甲状腺 4a / 龋齿 / 双臂压差），极致稳固 VO₂max 与肌肉骨量防线。
+            </div>
+            <div class="lg-phase-pill">
+              <strong>阶段 II（60–85 岁 · 桥梁期）</strong>
+              保持零心脑血管斑块、双膝无痛高功能，平稳接入第一代细胞抗衰与精准再生疗法。
+            </div>
+            <div class="lg-phase-pill">
+              <strong>阶段 III（85–150 岁 · 逃逸期）</strong>
+              借助表观遗传重编程、器官再生与 AI 精准医学，跨入「每年延寿 &gt; 1 年」逃逸速度。
+            </div>
+          </div>
+        </div>
+
+        <div id="lgHeroKpis" class="lg-kpi-grid"></div>
+      </article>
+
+      <!-- Row 1: 6-Axis Longevity Radar + Medicine 3.0 Biomarker Comparison -->
+      <div class="grid-2">
+        <article class="card">
+          <div class="card-head-between mb-10">
+            <div class="section-label">
+              <span class="dot dot-indigo"></span>
+              <span>六维长寿基线雷达（Medicine 3.0 实时联动）</span>
+            </div>
+            <span class="muted-meta">以「150 岁零慢病」为 100 分</span>
+          </div>
+          <div id="lgRadarWrap" class="lg-radar-wrap"></div>
+          <div id="lgRadarScores" class="lg-radar-scores"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-head-between mb-10">
+            <div class="section-label">
+              <span class="dot dot-green"></span>
+              <span>150 岁最优标尺（常规体检 vs Medicine 3.0）</span>
+            </div>
+            <div id="lgBioFilters" class="filter-pills">
+              <button class="filter-pill active" data-lg-filter="all" style="padding:2px 9px;font-size:11px">全部</button>
+              <button class="filter-pill" data-lg-filter="p0" style="padding:2px 9px;font-size:11px">P0 闭环</button>
+              <button class="filter-pill" data-lg-filter="opt" style="padding:2px 9px;font-size:11px">待优化</button>
+              <button class="filter-pill" data-lg-filter="elite" style="padding:2px 9px;font-size:11px">卓越资产</button>
+            </div>
+          </div>
+          <div id="lgBiomarkerList" class="lg-bio-list"></div>
+        </article>
+      </div>
+
+      <!-- Row 2: Weekly Longevity Channel Issues (Work · Fitness · Maintenance + Frontier Science) -->
+      <article class="card">
+        <div class="card-head-between mb-10" style="flex-wrap:wrap;gap:8px">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <div class="section-label">
+              <span class="dot dot-sky"></span>
+              <span>长寿与永生频道 · 每周工作 / 健身 / 身体养护推送</span>
+            </div>
+            <div id="lgIssueTabs" class="filter-pills"></div>
+          </div>
+          <span id="lgIssueBadge" class="pill pill-blue-soft">创刊号 · 每周日更新</span>
+        </div>
+        <div id="lgIssueBody"></div>
+      </article>
+
+      <!-- Row 3: P0 Medical & Deep Tests + Weekly Habit Matrix -->
+      <div class="grid-2">
+        <article class="card">
+          <div class="card-head-between mb-10">
+            <div class="section-label">
+              <span class="dot dot-orange"></span>
+              <span>P0 医疗闭环追踪 &amp; 150 岁深度加测清单</span>
+            </div>
+            <span id="lgMedProgressPill" class="pill pill-amber-soft">已完成 0 / 5</span>
+          </div>
+          <div id="lgMedicalChecklist" class="lg-check-list"></div>
+          <div class="wa-panel-title" style="margin-top:14px">🧪 下次抽血建议顺手加测（填补常规体检盲区）</div>
+          <div id="lgDeepTestsGrid" class="lg-deep-tests"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-head-between mb-10">
+            <div class="section-label">
+              <span class="dot dot-green"></span>
+              <span>本周长寿微习惯打卡矩阵（本地自动保存）</span>
+            </div>
+            <span id="lgHabitProgressPill" class="pill pill-green-soft">0 / 42</span>
+          </div>
+          <div class="table-scroll">
+            <table class="lg-habit-table">
+              <thead>
+                <tr>
+                  <th>核心长寿微习惯</th>
+                  <th>一</th>
+                  <th>二</th>
+                  <th>三</th>
+                  <th>四</th>
+                  <th>五</th>
+                  <th>六</th>
+                  <th>日</th>
+                </tr>
+              </thead>
+              <tbody id="lgHabitTableBody"></tbody>
+            </table>
+          </div>
+          <p class="muted-meta" style="margin-top:10px;line-height:1.5">
+            💡 策略联动：勾选记录自动缓存在当前浏览器，结合「体征与恢复」的睡眠、双膝打卡与体检护栏，持续压低炎性衰老（Inflammaging）与心血管风险。
+          </p>
+        </article>
+      </div>
+
+      <!-- Row 4: Interactive 150-Year LEV Strategy Simulator -->
+      <article class="card">
+        <div class="card-head-between mb-12">
+          <div class="section-label">
+            <span class="dot dot-indigo"></span>
+            <span>150 岁逃逸速度（LEV）战略杠杆模拟器</span>
+          </div>
+          <span class="muted-meta">拖动滑块模拟不同执行力度下的健康跨度与活力曲线</span>
+        </div>
+        <div class="lg-sim-grid">
+          <div class="lg-slider-list">
+            <label class="lg-slider-item">
+              <div class="lg-slider-head">
+                <span>心血管 ApoB / LDL 极致管控</span>
+                <span id="lgSimLipidVal">75%</span>
+              </div>
+              <input id="lgSimLipid" type="range" min="20" max="100" value="75" />
+            </label>
+            <label class="lg-slider-item">
+              <div class="lg-slider-head">
+                <span>VO₂max + 肌肉力量 + 双膝无痛维持</span>
+                <span id="lgSimFitVal">88%</span>
+              </div>
+              <input id="lgSimFit" type="range" min="30" max="100" value="88" />
+            </label>
+            <label class="lg-slider-item">
+              <div class="lg-slider-head">
+                <span>精准早筛闭环（甲状腺 4a / 40+ 胃肠镜）</span>
+                <span id="lgSimScreenVal">80%</span>
+              </div>
+              <input id="lgSimScreen" type="range" min="20" max="100" value="80" />
+            </label>
+            <label class="lg-slider-item">
+              <div class="lg-slider-head">
+                <span>睡眠恢复与全身抗炎（口腔 / 鼻炎 / 颈椎）</span>
+                <span id="lgSimRecVal">74%</span>
+              </div>
+              <input id="lgSimRec" type="range" min="20" max="100" value="74" />
+            </label>
+            <label class="lg-slider-item">
+              <div class="lg-slider-head">
+                <span>2035–2060 再生医学 / LEV 技术跃迁假设</span>
+                <span id="lgSimTechVal">中（现实乐观）</span>
+              </div>
+              <input id="lgSimTech" type="range" min="0" max="100" value="65" />
+            </label>
+          </div>
+          <div>
+            <div class="lg-sim-kpis">
+              <div class="lg-sim-kpi">
+                <span>常规医学预期健康跨度</span>
+                <strong id="lgSimOutHealthspan" class="text-emerald">87 岁</strong>
+              </div>
+              <div class="lg-sim-kpi">
+                <span>含科技跃迁预期上限</span>
+                <strong id="lgSimOutLev" class="text-blue">131 岁</strong>
+              </div>
+              <div class="lg-sim-kpi">
+                <span>抵达 LEV 窗口准备度</span>
+                <strong id="lgSimOutScore">81 / 100</strong>
+              </div>
+            </div>
+            <div id="lgSimChart" class="lg-sim-chart"></div>
+          </div>
+        </div>
+      </article>
+    </section>
+
     <!-- ==================== TAB 4: 运动记录 (ACTIVITIES) ==================== -->
     <section id="tab-activities" class="tab-panel">
       <article class="card">
@@ -886,7 +1099,7 @@
   <div id="unlockModal" class="unlock-backdrop hidden">
     <div class="unlock-card card">
       <div class="brand-logo ironman-logo" style="margin:0 auto 12px;width:48px;height:48px">
-        <img src="./ironman-logo.png?v=20270102162602" alt="IRONMAN" />
+        <img src="./ironman-logo.png?v=20270102084010" alt="IRONMAN" />
       </div>
       <h2 style="font-size:18px;font-weight:800;margin-bottom:6px">PULSE · 隐私加密云端看板</h2>
       <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:14px">当前为跨设备云端加密快照（AES-256-GCM 端到端保护），请输入访问口令在浏览器本地解密查看。</p>
@@ -902,6 +1115,6 @@
   <!-- Toast Notification -->
   <div id="toastContainer" class="toast-container"></div>
 
-  <script src="./app.js?v=20270102162602"></script>
+  <script src="./app.js?v=20270102084010"></script>
 </body>
 </html>

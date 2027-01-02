@@ -110,18 +110,33 @@ def export_static_site(passcode: Optional[str] = None) -> Dict[str, Any]:
 
 
 def publish_to_github_pages(passcode: Optional[str] = None, repo: str = "kylex1027-create/pulse") -> Dict[str, Any]:
-    res = export_static_site(passcode=passcode)
     git_dir = os.path.join(BASE_DIR, ".git")
     deploy_key = os.path.expanduser("~/.ssh/id_ed25519_pulse_deploy")
+    env = os.environ.copy()
+    if os.path.exists(deploy_key):
+        env["GIT_SSH_COMMAND"] = (
+            f"ssh -i {deploy_key} -p 443 -o IdentitiesOnly=yes "
+            "-o StrictHostKeyChecking=accept-new -o ConnectTimeout=12"
+        )
+
+    # Pull any upstream UI/feature updates (e.g. weekly longevity issues) before regenerating docs/
+    if os.path.isdir(git_dir):
+        try:
+            subprocess.run(
+                ["git", "pull", "--rebase", "--autostash", "origin", "main"],
+                cwd=BASE_DIR,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=25,
+            )
+        except Exception as exc:
+            print(f"[PULSE CLOUD] pre-export git pull skipped: {exc}", flush=True)
+
+    res = export_static_site(passcode=passcode)
 
     if os.path.isdir(git_dir):
         try:
-            env = os.environ.copy()
-            if os.path.exists(deploy_key):
-                env["GIT_SSH_COMMAND"] = (
-                    f"ssh -i {deploy_key} -p 443 -o IdentitiesOnly=yes "
-                    "-o StrictHostKeyChecking=accept-new -o ConnectTimeout=12"
-                )
             subprocess.run(["git", "add", "docs/"], cwd=BASE_DIR, env=env, check=True, capture_output=True)
             diff = subprocess.run(
                 ["git", "status", "--porcelain", "docs/"],
